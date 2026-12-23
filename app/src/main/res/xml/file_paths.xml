@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- 导出的 PDF / Word / Excel / 图片 -->
+    <cache-path name="exports" path="exports/" />
+    <!-- 文档页面图片 -->
+    <files-path name="pages" path="pages/" />
+    <!-- 拼页临时图 -->
+    <files-path name="merge" path="merge_tmp/" />
+</paths>
