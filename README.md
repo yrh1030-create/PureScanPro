@@ -1,12 +1,14 @@
 # 全能纯净扫（PureScan Pro）
 
+> **1.3.0 更新**：重写去阴影和清边（装订凹槽的灰影、露出的旁页、订书钉、黑角、麻点一并去掉，红章和签字保留）；文字识别换成 PP-OCRv6，离线、不依赖谷歌服务，盖了章的字也能认；拍一页的处理明显加快。
+>
 > **1.2.0 更新**：改为自己按快门；每拍一页显示拉平后的成品，可单页重拍；摊开的合同 / 书左右两页自动分开；纸下压着东西鼓包、揉皱、多方向弯曲都能还原成平面（UVDoc 模型，离线运行）。
 > 1.1.0：扫完一键发微信、自动起名归类、新首页。
 
 纯本地离线、无广告的安卓扫描工具：厚工程资料连续扫描、文档库检索、拖拽排序/旋转、一键去手写、
 发票/证件拼页、AI 清晰度增强、离线 OCR 转 Word/Excel、Word/Excel/PDF/ZIP 一键转“仿真扫描件”PDF。
 
-技术栈：Kotlin + Coroutines · Jetpack Compose + Material 3 · Room · CameraX · Google ML Kit（文档扫描 + 中文 OCR）· OpenCV · Coil。
+技术栈：Kotlin + Coroutines · Jetpack Compose + Material 3 · Room · CameraX · Google ML Kit（仅系统文档扫描入口）· ONNX Runtime（UVDoc 曲面还原 + PP-OCRv6 文字识别）· OpenCV · Coil。
 `minSdk 24`，`targetSdk 35`。
 
 ---
@@ -47,6 +49,8 @@ PureScanPro/
             │   ├── ImageFilterUtils.kt          # 4 种滤镜 + 仿真扫描件生成器 + 自动纠偏
             │   ├── PageMergeUtils.kt            # 证件 1:1 合拼 A4、2/4 张票据拼页、防盗水印
             │   ├── FileImportAndScanSimUtils.kt # ZIP 安全解压、docx/xlsx→HTML→离屏 WebView 分页、PDF 渲染
+            │   ├── DocumentCleaner.kt          # 去阴影、清边、白底黑字留红章
+            │   ├── OcrEngine.kt                # 离线文字识别（PP-OCRv6）
             │   ├── OcrAndOfficeExportUtils.kt   # 离线中文 OCR、坐标聚类还原表格、纯 Kotlin docx/xlsx/csv 生成
             │   ├── PdfExportUtils.kt            # 流式防 OOM 的 JPEG-PDF 写出器（分档压缩 + 进度）
             │   ├── DocumentEdgeDetector.kt      # OpenCV 四角检测 + Matrix 透视校正
@@ -158,7 +162,7 @@ PureScanPro/
 - **Word 导入** 支持段落、标题、粗斜体/字号/颜色、表格（含合并单元格）、内嵌 PNG/JPG 图片、分页符；不支持页眉页脚、EMF/WMF 矢量图、复杂浮动排版。旧版 `.doc/.xls` 需先另存为 `.docx/.xlsx`。
 - **Excel 导入** 支持多 Sheet、共享字符串、合并单元格、边框、加粗、对齐、填充色、常见数字/日期/百分比格式；公式取缓存值；单表最多 3000 行 × 60 列。
 - **Excel 导出** 基于 OCR 坐标聚类，规整表格效果最佳；无框线、跨行表格可能需要手动调整。
-- ML Kit 中文 OCR 为 bundled 模型，完全离线，APK 体积会增加约 20MB；UVDoc 模型和运行库也打包在内，整个安装包约 72MB（已限定只打包 arm64-v8a / armeabi-v7a）。
+- 文字识别（PP-OCRv6 small，约 31MB）和曲面还原（UVDoc，约 32MB）的模型都打包在安装包里，完全离线（已限定只打包 arm64-v8a / armeabi-v7a）。
 - 电脑上的测试：`gradlew testDebugUnitTest -Dscan.samples=样张目录`（拉平、自动拍、起名、出 PDF、界面截图）。
 - 建议重点测试：50 页以上连拍（低内存机型）、微信“用其他应用打开”docx/xlsx/zip、证件拼页打印后的实际尺寸。
 

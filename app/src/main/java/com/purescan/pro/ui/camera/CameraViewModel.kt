@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
@@ -28,6 +29,13 @@ import java.io.IOException
 @OptIn(ExperimentalCoroutinesApi::class)
 class CameraViewModel(app: Application, state: SavedStateHandle) : AndroidViewModel(app) {
     private val repo = app.appContainer.repository
+
+    init {
+        viewModelScope.launch(Dispatchers.Default) {
+            DocumentEdgeDetector.init()
+            DocumentEdgeDetector.model?.warmUp()
+        }
+    }
 
     val argDocId: Long = state.get<Long>("docId") ?: -1L
     val single: Boolean = state.get<Boolean>("single") ?: false
@@ -73,17 +81,10 @@ class CameraViewModel(app: Application, state: SavedStateHandle) : AndroidViewMo
         captured.value += 1
         repo.enqueue {
             val id = ensureDoc()
-            // 照片里实在认不出纸边时，用按快门那一刻预览里看到的四角兜底
-            val fallback = hint?.takeIf {
-                val b = BitmapUtils.decodeSampled(raw.path, 1200)
-                val found = b?.let { DocumentEdgeDetector.detect(it) } != null
-                b?.recycle()
-                !found
-            }
             // 插页时跟在上一张后面：上一张可能已经分成两页，不能只按序号算
             val page = repo.addRawPage(
-                id, raw, insertAt.takeIf { it >= 0 }, autoCrop = fallback == null, quad = fallback,
-                after = lastInserted?.takeIf { insertAt >= 0 }
+                id, raw, insertAt.takeIf { it >= 0 }, autoCrop = true, quad = null,
+                after = lastInserted?.takeIf { insertAt >= 0 }, hint = hint
             )
             lastInserted = page
             fresh.value = page

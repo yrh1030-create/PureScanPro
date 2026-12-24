@@ -65,9 +65,17 @@ object BitmapUtils {
             opts.inSampleSize = sample * 2
             BitmapFactory.decodeFile(path, opts)
         } ?: return null
-        bmp = scaleDownTo(bmp, maxSide)
         val deg = exifDegrees(path)
-        if (deg != 0) bmp = rotateAndRecycle(bmp, deg)
+        val k = maxSide.toFloat() / max(bmp.width, bmp.height)
+        if (deg == 0) {
+            bmp = scaleDownTo(bmp, maxSide)
+        } else {
+            // 缩小和转正一次做完，少搬运一遍像素
+            val m = Matrix().apply { if (k < 1f) postScale(k, k); postRotate(deg.toFloat()) }
+            val r = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+            if (r !== bmp) bmp.recycle()
+            bmp = r
+        }
         if (bmp.hasAlpha()) bmp = flattenOnWhite(bmp)
         if (bmp.config != Bitmap.Config.ARGB_8888) {
             val c = bmp.copy(Bitmap.Config.ARGB_8888, false)

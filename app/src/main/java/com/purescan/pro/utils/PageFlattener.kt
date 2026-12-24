@@ -1,8 +1,6 @@
 package com.purescan.pro.utils
 
 import kotlin.math.abs
-import kotlin.math.ceil
-import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -148,8 +146,72 @@ object PageFlattener {
         return OutSize(max(16, outW.roundToInt()), max(16, outH.roundToInt()), longW, longH)
     }
 
+    /**
+     * 一套拉平方案：成品多大、成品上每一点取自照片哪里。
+     * 先在缩略图上比较、叠加好各步变形，最后只对原图采样一次——又快，字也不会因为反复采样变糊。
+     */
+    class Plan(val w: Int, val h: Int, val map: Mapping)
+
+    /** 原样不动 */
+    fun identity(src: Image) = Plan(src.w, src.h) { x, y, out -> out[0] = x; out[1] = y }
+
+    /** 按方案生成成品 */
+    fun render(src: Image, plan: Plan): Image {
+        // 变形都很平滑：每 8 像素精确算一次，中间线性插值
+        val f = 8
+        val gw = (plan.w + f - 1) / f + 1
+        val gh = (plan.h + f - 1) / f + 1
+        val gx = FloatArray(gw * gh)
+        val gy = FloatArray(gw * gh)
+        PixelOps.parallelRows(gh) { j ->
+            val p = FloatArray(2)
+            for (i in 0 until gw) {
+                plan.map.map((i * f).toFloat(), (j * f).toFloat(), p)
+                gx[j * gw + i] = p[0]
+                gy[j * gw + i] = p[1]
+            }
+        }
+        val out = IntArray(plan.w * plan.h)
+        PixelOps.parallelRows(plan.h) { y ->
+            val j = y / f
+            val ay = (y - j * f) / f.toFloat()
+            val row = y * plan.w
+            for (i in 0 until gw - 1) {
+                val k = j * gw + i
+                val x0 = gx[k] + (gx[k + gw] - gx[k]) * ay
+                val y0 = gy[k] + (gy[k + gw] - gy[k]) * ay
+                val dx = (gx[k + 1] + (gx[k + gw + 1] - gx[k + 1]) * ay - x0) / f
+                val dy = (gy[k + 1] + (gy[k + gw + 1] - gy[k + 1]) * ay - y0) / f
+                val from = i * f
+                for (x in from until min(plan.w, from + f)) {
+                    val t = x - from
+                    out[row + x] = cubic(src, x0 + dx * t, y0 + dy * t)
+                }
+            }
+        }
+        return Image(out, plan.w, plan.h)
+    }
+
+    /** 在缩略图上看这套方案的效果；small 是 src 缩小后的样子 */
+    fun preview(small: Image, src: Image, plan: Plan): Image {
+        val k = min(1f, 1100f / max(plan.w, plan.h))
+        val w = max(8, (plan.w * k).roundToInt())
+        val h = max(8, (plan.h * k).roundToInt())
+        val ux = plan.w / w.toFloat()
+        val uy = plan.h / h.toFloat()
+        val sx = small.w / src.w.toFloat()
+        val sy = small.h / src.h.toFloat()
+        return render(small, Plan(w, h) { x, y, out ->
+            plan.map.map((x + 0.5f) * ux - 0.5f, (y + 0.5f) * uy - 0.5f, out)
+            out[0] = (out[0] + 0.5f) * sx - 0.5f
+            out[1] = (out[1] + 0.5f) * sy - 0.5f
+        })
+    }
+
     /** 几何法：按检测到的纸边拉平 */
-    fun flatten(src: Image, shape: Shape, maxSide: Int): Image {
+    fun flatten(src: Image, shape: Shape, maxSide: Int): Image = render(src, flattenPlan(src, shape, maxSide))
+
+    fun flattenPlan(src: Image, shape: Shape, maxSide: Int): Plan {
         val hm = Homography.fromUnitSquare(shape.quad, src.w.toFloat(), src.h.toFloat())
         val size = outSize(src, shape.quad, maxSide)
         val w = size.w
@@ -158,7 +220,7 @@ object PageFlattener {
         val focal = 0.8f * max(src.w, src.h)
         val mapU = unroll(shape.top, shape.bottom, focal / max(1f, size.longW))
         val mapV = unroll(shape.left, shape.right, focal / max(1f, size.longH))
-        return remap(src, w, h) { x, y, out ->
+        return Plan(w, h) { x, y, out ->
             val u = sample(mapU, inL + (x + 0.5f) / w * (1 - inL - inR))
             val v = sample(mapV, inT + (y + 0.5f) / h * (1 - inT - inB))
             // Coons 曲面：四条边的偏移向页面内部线性衰减
@@ -204,12 +266,15 @@ object PageFlattener {
      * 留两种宽度各算一次取平均；网格外圈再对齐到检测出的纸边，既不留黑边也不切掉内容。
      * 模型不可用或结果明显不合理时返回 null。
      */
-    fun flattenWithModel(src: Image, shape: Shape, maxSide: Int, model: UvDocModel): Image? {
+    fun flattenWithModel(src: Image, shape: Shape, maxSide: Int, model: UvDocModel): Image? =
+        modelPlan(src, shrink(src, max(1, max(src.w, src.h) / 1100)), shape, maxSide, model)?.let { render(src, it) }
+
+    /** @param small src 的缩略图 */
+    fun modelPlan(src: Image, small: Image, shape: Shape, maxSide: Int, model: UvDocModel): Plan? {
         val hm = Homography.fromUnitSquare(shape.quad, src.w.toFloat(), src.h.toFloat())
         val gw = UvDocModel.GRID_W
         val gh = UvDocModel.GRID_H
         val n = gw * gh
-        val small = shrink(src, max(1, max(src.w, src.h) / 1100))
         val gu = FloatArray(n)
         val gv = FloatArray(n)
         val margins = floatArrayOf(0.06f, 0.08f)
@@ -254,7 +319,7 @@ object PageFlattener {
             mx[y * dw + x] = hm.x(u.toDouble(), v.toDouble()).toFloat()
             my[y * dw + x] = hm.y(u.toDouble(), v.toDouble()).toFloat()
         }
-        return remap(src, size.w, size.h) { x, y, out ->
+        return Plan(size.w, size.h) { x, y, out ->
             val fx = (x + 0.5f) / size.w * (dw - 1)
             val fy = (y + 0.5f) / size.h * (dh - 1)
             val i = min(dw - 2, fx.toInt())
@@ -290,13 +355,43 @@ object PageFlattener {
         return s
     }
 
-    private fun shrink(img: Image, f: Int): Image {
+    internal fun bilinear(s: Image, x: Float, y: Float): Int {
+        val fx = x.coerceIn(0f, s.w - 1.001f)
+        val fy = y.coerceIn(0f, s.h - 1.001f)
+        val i = fx.toInt()
+        val j = fy.toInt()
+        val ax = ((fx - i) * 256).toInt()
+        val ay = ((fy - j) * 256).toInt()
+        val k = j * s.w + i
+        val a = s.px[k]
+        val b = s.px[min(s.px.size - 1, k + 1)]
+        val c = s.px[min(s.px.size - 1, k + s.w)]
+        val d = s.px[min(s.px.size - 1, k + s.w + 1)]
+        fun ch(sh: Int): Int {
+            val t = ((a shr sh) and 0xFF) * (256 - ax) + ((b shr sh) and 0xFF) * ax
+            val u = ((c shr sh) and 0xFF) * (256 - ax) + ((d shr sh) and 0xFF) * ax
+            return (t * (256 - ay) + u * ay) shr 16
+        }
+        return PixelOps.argb(ch(16), ch(8), ch(0))
+    }
+
+    /** 缩放：缩小时先做面积平均，文字不会断笔 */
+    internal fun resize(img: Image, w: Int, h: Int): Image {
+        val s = shrink(img, max(1, min(img.w / w, img.h / h)))
+        val out = IntArray(w * h)
+        for (y in 0 until h) for (x in 0 until w) {
+            out[y * w + x] = bilinear(s, (x + 0.5f) * s.w / w - 0.5f, (y + 0.5f) * s.h / h - 0.5f)
+        }
+        return Image(out, w, h)
+    }
+
+    internal fun shrink(img: Image, f: Int): Image {
         if (f <= 1) return img
         val w = img.w / f
         val h = img.h / f
         val out = IntArray(w * h)
         val n = f * f
-        for (y in 0 until h) for (x in 0 until w) {
+        PixelOps.parallelRows(h) { y -> for (x in 0 until w) {
             var r = 0
             var g = 0
             var b = 0
@@ -307,7 +402,7 @@ object PageFlattener {
                 b += PixelOps.blue(c)
             }
             out[y * w + x] = PixelOps.argb(r / n, g / n, b / n)
-        }
+        } }
         return Image(out, w, h)
     }
 
@@ -318,7 +413,7 @@ object PageFlattener {
         val out = FloatArray(3 * w * h)
         val sx = small.w.toFloat() / src.w
         val sy = small.h.toFloat() / src.h
-        for (y in 0 until h) for (x in 0 until w) {
+        PixelOps.parallelRows(h) { y -> for (x in 0 until w) {
             val u = (x / (w - 1.0) - margin) / (1 - 2 * margin)
             val v = (y / (h - 1.0) - margin) / (1 - 2 * margin)
             val fx = (hm.x(u, v).toFloat() * sx - 0.5f).coerceIn(0f, small.w - 1.001f)
@@ -339,7 +434,7 @@ object PageFlattener {
                 val b = p(c01) + (p(c11) - p(c01)) * ax
                 out[ch * w * h + y * w + x] = (t + (b - t) * ay) / 255f
             }
-        }
+        } }
         return out
     }
 
@@ -378,14 +473,15 @@ object PageFlattener {
         }
     }
 
-    private class TextLine(val xs: FloatArray, val ys: FloatArray)
+    internal class TextLine(val xs: FloatArray, val ys: FloatArray)
 
     /**
      * 文字行（含表格横线）有多不平：各行上下起伏的平均值，占页高的比例；行太少时返回 null。
      * 用来在几何法和模型法之间挑更平的那个。
      */
-    fun roughness(img: Image): Float? {
-        val lines = textLines(img)
+    fun roughness(img: Image): Float? = roughness(textLines(img))
+
+    internal fun roughness(lines: List<TextLine>): Float? {
         if (lines.size < 5) return null
         var s = 0.0
         var n = 0.0
@@ -403,9 +499,10 @@ object PageFlattener {
     /**
      * 估计文字行的弯曲。返回 null 表示行太少、本来就是平的，或结果不可信（此时保持原样最安全）。
      */
-    fun estimateTextWarp(img: Image): Warp? {
-        val lines = textLines(img)
-        val h = max(8, (img.h * min(1f, 1100f / max(img.w, img.h))).roundToInt())
+    fun estimateTextWarp(img: Image): Warp? =
+        estimateTextWarp(textLines(img), max(8, (img.h * min(1f, 1100f / max(img.w, img.h))).roundToInt()))
+
+    internal fun estimateTextWarp(lines: List<TextLine>, h: Int): Warp? {
         if (lines.size < 5) return null
         // 行要覆盖足够的高度，否则外推不可靠
         val centers = lines.map { it.ys.average().toFloat() }
@@ -497,7 +594,7 @@ object PageFlattener {
     fun lineCount(img: Image): Int = textLines(img).size
 
     /** 找出文字行和表格横线，坐标归一化到 0..1 */
-    private fun textLines(img: Image): List<TextLine> {
+    internal fun textLines(img: Image): List<TextLine> {
         val scale = min(1f, 1100f / max(img.w, img.h))
         val w = max(8, (img.w * scale).roundToInt())
         val h = max(8, (img.h * scale).roundToInt())
@@ -571,24 +668,25 @@ object PageFlattener {
     }
 
     /** 文字行拉直；不需要处理时返回 null */
-    fun straightenText(img: Image): Image? {
-        val warp = estimateTextWarp(img) ?: return null
+    fun straightenText(img: Image): Image? = estimateTextWarp(img)?.let { render(img, straightenPlan(identity(img), it)) }
+
+    /** 在已有方案上再叠加文字行拉直 */
+    internal fun straightenPlan(base: Plan, warp: Warp): Plan {
         // 位移场平滑，先在粗网格上算好再插值，速度快得多
         val gw = 64
         val gh = 64
         val grid = Array(gh + 1) { j -> FloatArray(gw + 1) { i -> warp.at(i / gw.toFloat(), j / gh.toFloat()) } }
-        return remap(img, img.w, img.h) { x, y, out ->
-            val fx = x / (img.w - 1).toFloat() * gw
-            val fy = y / (img.h - 1).toFloat() * gh
+        return Plan(base.w, base.h) { x, y, out ->
+            val fx = (x / (base.w - 1) * gw).coerceIn(0f, gw.toFloat())
+            val fy = (y / (base.h - 1) * gh).coerceIn(0f, gh.toFloat())
             val i = min(gw - 1, fx.toInt())
             val j = min(gh - 1, fy.toInt())
             val ax = fx - i
             val ay = fy - j
             val t = grid[j][i] + (grid[j][i + 1] - grid[j][i]) * ax
             val b = grid[j + 1][i] + (grid[j + 1][i + 1] - grid[j + 1][i]) * ax
-            out[0] = x.toFloat()
             // 不取最边上那几行：那里可能带一丝桌面，拉伸后会变成黑边
-            out[1] = (y + (t + (b - t) * ay) * img.h).coerceIn(img.h * 0.008f, img.h * 0.992f)
+            base.map.map(x, (y + (t + (b - t) * ay) * base.h).coerceIn(base.h * 0.008f, base.h * 0.992f), out)
         }
     }
 
@@ -669,28 +767,8 @@ object PageFlattener {
     }
 
     fun interface Mapping {
-        /** 输出像素 (x, y) 对应的源坐标写入 out[0], out[1] */
-        fun map(x: Int, y: Int, out: FloatArray)
-    }
-
-    /** 多线程反向重采样（Catmull-Rom 双三次，文字边缘比双线性清楚）；超出范围处取边缘像素 */
-    fun remap(src: Image, w: Int, h: Int, mapping: Mapping): Image {
-        val out = IntArray(w * h)
-        val threads = Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
-        val rows = ceil(h / threads.toFloat()).toInt()
-        val workers = (0 until threads).map { t ->
-            Thread {
-                val p = FloatArray(2)
-                val wx = FloatArray(4)
-                val wy = FloatArray(4)
-                for (y in t * rows until min(h, (t + 1) * rows)) for (x in 0 until w) {
-                    mapping.map(x, y, p)
-                    out[y * w + x] = cubic(src, p[0], p[1], wx, wy)
-                }
-            }.apply { start() }
-        }
-        workers.forEach { it.join() }
-        return Image(out, w, h)
+        /** 成品上 (x, y) 对应的源坐标写入 out[0], out[1]；会被多个线程同时调用 */
+        fun map(x: Float, y: Float, out: FloatArray)
     }
 
     private fun weights(t: Float, o: FloatArray) {
@@ -702,28 +780,52 @@ object PageFlattener {
         o[3] = 0.5f * t3 - 0.5f * t2
     }
 
-    private fun cubic(s: Image, fx: Float, fy: Float, wx: FloatArray, wy: FloatArray): Int {
+    /** 双三次权重表：256 个小数位置，定点数（和为 2048） */
+    private val CUBIC = IntArray(257 * 4).also { t ->
+        val w = FloatArray(4)
+        for (i in 0..256) {
+            weights(i / 256f, w)
+            for (k in 0..3) t[i * 4 + k] = (w[k] * 2048).roundToInt()
+            t[i * 4 + 1] += 2048 - (t[i * 4] + t[i * 4 + 1] + t[i * 4 + 2] + t[i * 4 + 3])
+        }
+    }
+
+    /** Catmull-Rom 双三次取样，文字边缘比双线性清楚；超出范围处取边缘像素 */
+    private fun cubic(s: Image, fx: Float, fy: Float): Int {
         val x = fx.coerceIn(0f, (s.w - 1).toFloat())
         val y = fy.coerceIn(0f, (s.h - 1).toFloat())
-        val ix = floor(x).toInt()
-        val iy = floor(y).toInt()
-        weights(x - ix, wx)
-        weights(y - iy, wy)
-        var r = 0f
-        var g = 0f
-        var b = 0f
+        val ix = x.toInt()
+        val iy = y.toInt()
+        val wx = ((x - ix) * 256).toInt() * 4
+        val wy = ((y - iy) * 256).toInt() * 4
+        val px = s.px
+        val w = s.w
+        val inside = ix >= 1 && iy >= 1 && ix < w - 2 && iy < s.h - 2
+        val c0 = CUBIC[wx]
+        val c1 = CUBIC[wx + 1]
+        val c2 = CUBIC[wx + 2]
+        val c3 = CUBIC[wx + 3]
+        var r = 0
+        var g = 0
+        var b = 0
         for (j in 0..3) {
-            val yy = min(s.h - 1, max(0, iy + j - 1)) * s.w
-            for (i in 0..3) {
-                val c = s.px[yy + min(s.w - 1, max(0, ix + i - 1))]
-                val k = wx[i] * wy[j]
-                r += PixelOps.red(c) * k
-                g += PixelOps.green(c) * k
-                b += PixelOps.blue(c) * k
+            val k = CUBIC[wy + j]
+            val p0: Int
+            val p1: Int
+            val p2: Int
+            val p3: Int
+            if (inside) {
+                val o = (iy + j - 1) * w + ix
+                p0 = px[o - 1]; p1 = px[o]; p2 = px[o + 1]; p3 = px[o + 2]
+            } else {
+                val o = min(s.h - 1, max(0, iy + j - 1)) * w
+                p0 = px[o + max(0, ix - 1)]; p1 = px[o + ix]; p2 = px[o + min(w - 1, ix + 1)]; p3 = px[o + min(w - 1, ix + 2)]
             }
+            r += k * ((c0 * PixelOps.red(p0) + c1 * PixelOps.red(p1) + c2 * PixelOps.red(p2) + c3 * PixelOps.red(p3)) shr 6)
+            g += k * ((c0 * PixelOps.green(p0) + c1 * PixelOps.green(p1) + c2 * PixelOps.green(p2) + c3 * PixelOps.green(p3)) shr 6)
+            b += k * ((c0 * PixelOps.blue(p0) + c1 * PixelOps.blue(p1) + c2 * PixelOps.blue(p2) + c3 * PixelOps.blue(p3)) shr 6)
         }
-        return PixelOps.argb(
-            PixelOps.clamp((r + 0.5f).toInt()), PixelOps.clamp((g + 0.5f).toInt()), PixelOps.clamp((b + 0.5f).toInt())
-        )
+        val half = 1 shl 15
+        return PixelOps.argb(PixelOps.clamp((r + half) shr 16), PixelOps.clamp((g + half) shr 16), PixelOps.clamp((b + half) shr 16))
     }
 }

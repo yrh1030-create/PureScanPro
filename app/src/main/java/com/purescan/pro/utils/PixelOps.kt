@@ -34,6 +34,36 @@ object PixelOps {
     @Suppress("NOTHING_TO_INLINE")
     inline fun lumOf(c: Int) = (77 * red(c) + 150 * green(c) + 29 * blue(c)) shr 8
 
+    /** 几件互不相关的事同时做 */
+    fun parallelTasks(vararg tasks: () -> Unit) {
+        val error = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
+        tasks.map { t -> Thread { try { t() } catch (e: Throwable) { error.set(e) } }.apply { start() } }.forEach { it.join() }
+        error.get()?.let { throw it }
+    }
+
+    /** 按行分给多个线程处理；body 只能写自己那一行的数据 */
+    fun parallelRows(h: Int, step: Int = 32, body: (Int) -> Unit) {
+        val threads = Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
+        if (threads == 1 || h < step * 2) { for (y in 0 until h) body(y); return }
+        val next = java.util.concurrent.atomic.AtomicInteger(0)
+        val error = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
+        val workers = List(threads) {
+            Thread {
+                try {
+                    while (error.get() == null) {
+                        val a = next.getAndAdd(step)
+                        if (a >= h) break
+                        for (y in a until minOf(h, a + step)) body(y)
+                    }
+                } catch (e: Throwable) {
+                    error.set(e)
+                }
+            }.apply { start() }
+        }
+        workers.forEach { it.join() }
+        error.get()?.let { throw it }
+    }
+
     fun pixelsOf(b: Bitmap): IntArray {
         val px = IntArray(b.width * b.height)
         b.getPixels(px, 0, b.width, 0, 0, b.width, b.height)

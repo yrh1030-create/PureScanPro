@@ -15,6 +15,7 @@ import com.purescan.pro.utils.FileImportAndScanSimUtils
 import com.purescan.pro.utils.FilterType
 import com.purescan.pro.utils.ImageFilterUtils
 import com.purescan.pro.utils.OcrAndOfficeExportUtils
+import com.purescan.pro.utils.OcrEngine
 import com.purescan.pro.utils.PageFlattener
 import com.purescan.pro.utils.PageSource
 import com.purescan.pro.utils.PdfExportUtils
@@ -27,6 +28,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.Flow
@@ -44,6 +47,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * 数据仓库：Room + 本地文件 + 页面处理流水线（裁剪 -> 纠偏 -> 画质检测 -> AI 增强 -> 滤镜 -> 仿真扫描）。
@@ -300,11 +304,15 @@ class DocumentRepository(
     }
 
     /** 相机拍摄：原图立即入库（断点续扫），后台裁剪 + 纠偏 + 增强 + 滤镜 */
-    suspend fun addRawPage(docId: Long, rawFile: File, insertAt: Int?, autoCrop: Boolean, quad: Quad?, after: Long? = null): Long {
+    /** @param hint 预览里看到的四角：照片里实在认不出纸边时用它兜底 */
+    suspend fun addRawPage(
+        docId: Long, rawFile: File, insertAt: Int?, autoCrop: Boolean, quad: Quad?, after: Long? = null, hint: Quad? = null,
+    ): Long {
         val id = insertPage(
             docId, rawFile, rawFile, insertAt, settings.defaultFilter.value,
             scanSim = false, ai = false, autoCrop = autoCrop, quad = quad, pendingInit = true, after = after
         )
+        if (hint != null) hints[id] = hint
         scheduleProcess(id)
         return id
     }
@@ -437,7 +445,25 @@ class DocumentRepository(
         docDao.rename(docId, title, now())
     }
 
+    private val hints = ConcurrentHashMap<Long, Quad>()
+    /** 正在处理（或排队）的页数；大于 0 时后台识字先让路 */
+    private val busy = AtomicInteger(0)
+
+    init {
+        OcrEngine.yieldWhile = { busy.get() > 0 }
+    }
+
     suspend fun processPage(id: Long) {
+        busy.incrementAndGet()
+        try {
+            processNow(id)
+        } finally {
+            busy.decrementAndGet()
+        }
+        pageDao.get(id)?.let { if (it.ocrJson == null) scheduleOrganize(it.documentId) }
+    }
+
+    private suspend fun processNow(id: Long) {
         lockFor(id).withLock {
             renderSemaphore.withPermit {
                 withContext(Dispatchers.Default) {
@@ -454,7 +480,6 @@ class DocumentRepository(
                 }
             }
         }
-        pageDao.get(id)?.let { if (it.ocrJson == null) scheduleOrganize(it.documentId) }
     }
 
     private suspend fun processLocked(id: Long) {
@@ -471,26 +496,46 @@ class DocumentRepository(
             val manual = Quad.decode(page.cropQuad)
             val found = if (manual == null && page.autoCrop) DocumentEdgeDetector.detectPages(src) else emptyList()
             val shape = manual?.let { PageFlattener.Shape(it) } ?: found.firstOrNull()
+                ?: hints[id]?.takeIf { page.autoCrop }?.let { PageFlattener.Shape(it) }
+            hints.remove(id)
             // 摊开的装订本：第二页单独成页，排在这一页后面
             if (found.size > 1) addSplitPage(page, srcPath, src, found[1])
             val quad = shape?.quad
             val cur = DocumentEdgeDetector.flatten(src, shape, straighten = settings.autoDeskew.value)
-            val report = AiEnhanceUtils.analyze(cur)
-            val ai = page.aiEnhance || (settings.autoEnhance.value && report.needsEnhance)
-            val newOriginal = if (cur !== src) {
-                val f = store.newPageFile("orig")
-                BitmapUtils.saveJpeg(cur, f, 92)
-                f.path
-            } else srcPath
-            if (cur !== src) cur.recycle()
-            src.recycle()
+            val changed = cur !== src
+            if (changed) src.recycle()
+            val ai = page.aiEnhance || (settings.autoEnhance.value && AiEnhanceUtils.analyze(cur).needsEnhance)
+            val f = if (changed) store.newPageFile("orig") else null
+            val newOriginal = f?.path ?: srcPath
+            // 存底图和出成品同时进行，成品直接用内存里的图，不再从文件读一遍
+            val ready = try {
+                coroutineScope {
+                    val saving = async(Dispatchers.IO) { if (f != null) BitmapUtils.saveJpeg(cur, f, 92) }
+                    val path = renderFile(page.copy(aiEnhance = ai, originalPath = newOriginal), cur)
+                    saving.await()
+                    path
+                }
+            } catch (e: Throwable) {
+                if (f != null) safeDelete(f.path)
+                throw e
+            } finally {
+                cur.recycle()
+            }
+            val before = page
             val old = page.originalPath
             pageDao.setInitDone(id, newOriginal, ai, quad?.encode())
             if (old != newOriginal && old != page.rawPath && old != page.imagePath) safeDelete(old)
             page = pageDao.get(id) ?: run {
                 if (newOriginal != srcPath) safeDelete(newOriginal)
+                if (ready != newOriginal) safeDelete(ready)
                 return
             }
+            // 处理期间用户换了滤镜：按新的重新出图
+            if (page.filterType == before.filterType && page.scanSim == before.scanSim && page.aiEnhance == ai) {
+                finishRender(page, ready)
+                return
+            }
+            if (ready != newOriginal) safeDelete(ready)
         }
         renderLocked(page)
     }
@@ -536,31 +581,34 @@ class DocumentRepository(
     }
 
     private suspend fun renderLocked(page: PageEntity) {
-        val filter = FilterType.of(page.filterType)
-        val needsWork = page.aiEnhance || filter != FilterType.ORIGINAL || page.scanSim
-        val newPath: String
-        if (!needsWork) {
-            newPath = page.originalPath
-        } else {
-            var cur = BitmapUtils.decodeSampled(page.originalPath) ?: run {
-                pageDao.clearProcessing(page.id)
-                return
-            }
-            if (page.aiEnhance) {
-                val e = AiEnhanceUtils.enhance(cur)
-                if (e !== cur) { cur.recycle(); cur = e }
-            }
-            val f = ImageFilterUtils.apply(cur, filter)
-            if (f !== cur) { cur.recycle(); cur = f }
-            if (page.scanSim) {
-                val s = ImageFilterUtils.simulateScan(cur, ImageFilterUtils.ScanSimOptions(seed = page.id))
-                if (s !== cur) { cur.recycle(); cur = s }
-            }
-            val file = store.newPageFile("render")
-            BitmapUtils.saveJpeg(cur, file, 90)
-            cur.recycle()
-            newPath = file.path
+        val cur = BitmapUtils.decodeSampled(page.originalPath) ?: run {
+            pageDao.clearProcessing(page.id)
+            return
         }
+        val path = try { renderFile(page, cur) } finally { cur.recycle() }
+        finishRender(page, path)
+    }
+
+    /** 按页面的滤镜设置出成品文件，返回路径；不需要处理时就是底图本身。不回收 base */
+    private fun renderFile(page: PageEntity, base: Bitmap): String {
+        val filter = FilterType.of(page.filterType)
+        if (!page.aiEnhance && filter == FilterType.ORIGINAL && !page.scanSim) return page.originalPath
+        var cur = base
+        fun next(b: Bitmap) {
+            if (b !== cur && cur !== base) cur.recycle()
+            cur = b
+        }
+        // 去底类滤镜自带去阴影和清晰化，再叠加增强只会放大噪点
+        if (page.aiEnhance && filter !in setOf(FilterType.RED_STAMP, FilterType.BW)) next(AiEnhanceUtils.enhance(cur))
+        next(ImageFilterUtils.apply(cur, filter, trimEdges = !page.scanSim))
+        if (page.scanSim) next(ImageFilterUtils.simulateScan(cur, ImageFilterUtils.ScanSimOptions(seed = page.id)))
+        val file = store.newPageFile("render")
+        BitmapUtils.saveJpeg(cur, file, 90)
+        if (cur !== base) cur.recycle()
+        return file.path
+    }
+
+    private suspend fun finishRender(page: PageEntity, newPath: String) {
         val latest = pageDao.get(page.id)
         if (latest == null) {
             if (newPath != page.originalPath) safeDelete(newPath)
@@ -679,15 +727,14 @@ class DocumentRepository(
         var rotated = BitmapUtils.rotateAndRecycle(bmp, p.rotationDegrees)
         val r = try {
             var res = OcrAndOfficeExportUtils.recognize(rotated)
-            val turn = if (autoRotate && p.rotationDegrees == 0) res.uprightTurn() else 0
+            val turn = res.turn
             if (turn != 0) {
                 rotated = BitmapUtils.rotateAndRecycle(rotated, turn)
-                val again = OcrAndOfficeExportUtils.recognize(rotated)
-                // 转过来确实认出了差不多或更多的字才采用
-                if (again.uprightTurn() == 0 && again.text.length >= res.text.length * 0.8) {
+                res = OcrAndOfficeExportUtils.recognize(rotated)
+                // 用户自己转过的页面不再替他转，只用来识别
+                if (autoRotate && p.rotationDegrees == 0 && res.turn == 0 && res.lines.isNotEmpty()) {
                     pageDao.rotate(listOf(id), turn)
                     docDao.touch(p.documentId, now())
-                    res = again
                 }
             }
             res

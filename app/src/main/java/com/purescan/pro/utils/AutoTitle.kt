@@ -28,10 +28,17 @@ object AutoTitle {
     private fun clean(s: String) = s.replace(Regex("\\s+"), "")
         .trim('《', '》', '“', '”', '"', '\'', '.', '·', '-', '—', '_', '*', '|', '、')
 
+    /** 全是汉字的行，平均每个字多宽 */
+    private fun pitch(l: OcrLine): Float? {
+        val t = clean(l.text)
+        return if (t.length >= 3 && t.all { it.code in 0x4E00..0x9FFF }) (l.right - l.left) / t.length.toFloat() else null
+    }
+
     private fun letters(s: String) = s.count { it.isLetter() }
 
     /** 识别不出像标题的文字时返回 null */
-    fun suggest(lines: List<OcrLine>): String? {
+    fun suggest(all: List<OcrLine>): String? {
+        val lines = all.filterNot { it.stamp }
         if (lines.isEmpty()) return null
         val pageBottom = lines.maxOf { it.bottom }
         val pageLeft = lines.minOf { it.left }
@@ -64,8 +71,12 @@ object AutoTitle {
         val i = top.indexOf(best)
         fun joins(a: OcrLine, b: OcrLine): Boolean {
             val t = clean(b.text)
-            return abs(a.height - b.height) < max(a.height, b.height) * 0.2f &&
-                b.height > median * 1.15f &&
+            // 字号看行高，或者看平均每个字多宽（长短两行量出来的行高会差一些，字宽更稳）
+            val pa = pitch(a)
+            val pb = pitch(b)
+            val sameSize = abs(a.height - b.height) < max(a.height, b.height) * 0.2f ||
+                pa != null && pb != null && abs(pa - pb) < max(pa, pb) * 0.12f
+            return sameSize && b.height > median * 1.1f &&
                 (if (b.top > a.top) b.top - a.bottom else a.top - b.bottom) < max(a.height, b.height) * 1.1f &&
                 letters(t) >= 2 && !SENTENCE.containsMatchIn(t) && !t.contains('：') && !ISSUE.matches(t) && !DATE_LIKE.matches(t)
         }

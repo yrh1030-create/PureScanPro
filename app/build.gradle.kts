@@ -13,8 +13,8 @@ android {
         applicationId = "com.purescan.pro"
         minSdk = 24
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 4
+        versionName = "1.3.0"
         vectorDrawables { useSupportLibrary = true }
         // 只打包主流手机 CPU 架构，显著减小 APK 体积（OpenCV / ML Kit 都带有 so 库）
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
@@ -53,8 +53,9 @@ android {
             all {
                 it.maxHeapSize = "4g"
                 it.maxParallelForks = 4
+                it.setForkEvery(1) // OpenCV 动态库在同一个进程里只能加载一次
                 it.systemProperty("robolectric.graphicsMode", "NATIVE")
-                for (k in listOf("scan.samples", "scan.only")) System.getProperty(k)?.let { d -> it.systemProperty(k, d) }
+                for (k in listOf("scan.samples", "scan.only", "scan.real", "scan.speed")) System.getProperty(k)?.let { d -> it.systemProperty(k, d) }
             }
         }
     }
@@ -111,13 +112,11 @@ dependencies {
     // 文档扫描（需要 Google Play 服务，国产机无 GMS 时自动回落到内置相机 + OpenCV）
     implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0-beta1")
     implementation("com.google.android.gms:play-services-base:18.5.0")
-    // 中文离线 OCR（bundled 模型，打包进 APK，不依赖 GMS，完全离线）
-    implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
 
     // ---------- OpenCV（边缘检测 / 四角识别） ----------
     implementation("org.opencv:opencv:4.10.0")
 
-    // ---------- 曲面还原模型的运行库（离线推理，模型在 assets/uvdoc_grid.onnx） ----------
+    // ---------- 曲面还原、文字识别模型的运行库（离线推理，模型在 assets/） ----------
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
 
     // ---------- 云同步（WiFi 下后台自动上传：夸克网盘 / WebDAV） ----------

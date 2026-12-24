@@ -5,7 +5,6 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /** 页面滤镜类型 */
@@ -27,75 +26,23 @@ enum class FilterType(val label: String, val desc: String) {
 object ImageFilterUtils {
 
     /** 应用滤镜，返回新位图（ORIGINAL 返回 src 本身） */
-    fun apply(src: Bitmap, type: FilterType): Bitmap = when (type) {
+    fun apply(src: Bitmap, type: FilterType, trimEdges: Boolean = true): Bitmap = when (type) {
         FilterType.ORIGINAL -> src
-        FilterType.RED_STAMP -> redStamp(src)
-        FilterType.BW -> blackWhite(src)
+        FilterType.RED_STAMP -> redStamp(src, trimEdges)
+        FilterType.BW -> blackWhite(src, trimEdges)
         FilterType.ENHANCE -> enhanceOriginal(src)
         FilterType.GRAY -> grayscale(src)
     }
 
-    /**
-     * 高清去底留红章：
-     * 背景除法去阴影 -> 中性色像素走“白底黑字”曲线 -> 彩色墨迹（红章 / 蓝黑签字）保留并提饱和。
-     * 也用于针式打印发票、复写联：中灰字迹会被显著加深。
-     */
-    fun redStamp(src: Bitmap): Bitmap {
-        val w = src.width
-        val h = src.height
-        val px = PixelOps.pixelsOf(src)
-        PixelOps.normalize(src, px, 1f)
-        // 预计算中性色曲线
-        val curve = IntArray(256) { v ->
-            when {
-                v >= 208 -> 255
-                v <= 70 -> (v * 0.5f).roundToInt()
-                else -> {
-                    val t = (v - 70) / 138f
-                    (35 + t.pow(1.7f) * 220).roundToInt().coerceIn(0, 255)
-                }
-            }
-        }
-        for (i in px.indices) {
-            val c = px[i]
-            val r = PixelOps.red(c)
-            val g = PixelOps.green(c)
-            val b = PixelOps.blue(c)
-            val mx = max(r, max(g, b))
-            val mn = min(r, min(g, b))
-            val chroma = mx - mn
-            val lum = (77 * r + 150 * g + 29 * b) shr 8
-            val colored = (chroma >= 38 && mx >= 60) || (mx > 0 && chroma * 100 / mx >= 42 && chroma >= 22)
-            if (colored && lum < 235) {
-                // 保留彩色：提饱和、略加深
-                val k = 1.35f
-                val nr = PixelOps.clamp((lum + (r - lum) * k).roundToInt() * 94 / 100)
-                val ng = PixelOps.clamp((lum + (g - lum) * k).roundToInt() * 94 / 100)
-                val nb = PixelOps.clamp((lum + (b - lum) * k).roundToInt() * 94 / 100)
-                px[i] = PixelOps.argb(nr, ng, nb)
-            } else {
-                px[i] = PixelOps.gray(curve[lum])
-            }
-        }
-        AiEnhanceUtils.unsharp(px, w, h, max(1, max(w, h) / 1600), 0.5f)
-        return PixelOps.bitmapOf(px, w, h)
-    }
+    /** 高清去底留红章：白底黑字，去阴影、清边，保留红章和签字，见 [DocumentCleaner] */
+    fun redStamp(src: Bitmap, trimEdges: Boolean = true): Bitmap = cleaned(src, DocumentCleaner.Mode.COLOR, trimEdges)
 
-    /** 黑白省墨：去阴影 + 局部自适应阈值 */
-    fun blackWhite(src: Bitmap): Bitmap {
-        val w = src.width
-        val h = src.height
-        val px = PixelOps.pixelsOf(src)
-        PixelOps.normalize(src, px, 1f)
-        val lum = PixelOps.luminance(px)
-        val r = max(8, max(w, h) / 60)
-        val mean = PixelOps.boxBlur(lum, w, h, r)
-        for (i in px.indices) {
-            val v = lum[i]
-            val black = v < 95 || (v < mean[i] - 12 && v < 205)
-            px[i] = if (black) PixelOps.gray(0) else PixelOps.gray(255)
-        }
-        return PixelOps.bitmapOf(px, w, h)
+    /** 黑白省墨：同样去阴影、清边，只留纯黑纯白 */
+    fun blackWhite(src: Bitmap, trimEdges: Boolean = true): Bitmap = cleaned(src, DocumentCleaner.Mode.BW, trimEdges)
+
+    private fun cleaned(src: Bitmap, mode: DocumentCleaner.Mode, trimEdges: Boolean): Bitmap {
+        val r = DocumentCleaner.clean(PageFlattener.Image(PixelOps.pixelsOf(src), src.width, src.height), mode, trimEdges)
+        return PixelOps.bitmapOf(r.px, r.w, r.h)
     }
 
     /** 原图增强：轻度去阴影 + 锐化 + 提亮 + 饱和度 */

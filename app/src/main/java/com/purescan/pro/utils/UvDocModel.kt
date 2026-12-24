@@ -44,6 +44,11 @@ class UvDocModel(private val load: () -> ByteArray) {
         }
     }
 
+    /** 打开相机时先在后台加载好，拍第一页就不用等 */
+    fun warmUp() {
+        predict(FloatArray(3 * IN_W * IN_H) { 0.8f })
+    }
+
     /** 系统内存紧张或长时间不用时释放（约 100MB），下次用到会重新加载 */
     @Synchronized
     fun release() {

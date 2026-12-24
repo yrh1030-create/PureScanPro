@@ -7,6 +7,7 @@ import coil.ImageLoaderFactory
 import coil.memory.MemoryCache
 import com.purescan.pro.cloud.CloudSync
 import com.purescan.pro.utils.DocumentEdgeDetector
+import com.purescan.pro.utils.OcrEngine
 import com.purescan.pro.utils.UvDocModel
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
@@ -23,6 +24,7 @@ open class PureScanApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        OcrEngine.instance = OcrEngine.fromAssets(this)
         container.appScope.launch {
             DocumentEdgeDetector.init()
             DocumentEdgeDetector.model = UvDocModel.fromAssets(this@PureScanApp)
@@ -45,7 +47,10 @@ open class PureScanApp : Application(), ImageLoaderFactory {
         super.onTrimMemory(level)
         // 退到后台或内存紧张时放掉模型占用的内存
         if (level >= TRIM_MEMORY_BACKGROUND || level == TRIM_MEMORY_RUNNING_CRITICAL) {
-            container.appScope.launch { DocumentEdgeDetector.model?.release() }
+            container.appScope.launch {
+                DocumentEdgeDetector.model?.release()
+                OcrEngine.instance?.release()
+            }
         }
     }
 

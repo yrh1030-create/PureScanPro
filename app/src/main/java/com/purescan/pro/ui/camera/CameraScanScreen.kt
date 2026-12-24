@@ -149,8 +149,18 @@ fun CameraScanScreen(nav: NavController, vm: CameraViewModel = viewModel()) {
     }
     val imageCapture = remember {
         ImageCapture.Builder()
-            .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
-            .setResolutionSelector(ratio43)
+            // 取景时一直在自动对焦，按下就拍；“画质优先”模式会再对焦、测光一轮，要多等一秒左右
+            .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+            .setJpegQuality(95)
+            // 1200 万像素足够（成品最长边 2800），再大只会更慢
+            .setResolutionSelector(
+                ResolutionSelector.Builder()
+                    .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                    .setResolutionStrategy(
+                        ResolutionStrategy(android.util.Size(4096, 3072), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER)
+                    )
+                    .build()
+            )
             .build()
     }
     val analysis = remember {

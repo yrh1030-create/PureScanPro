@@ -1,10 +1,6 @@
 package com.purescan.pro.utils
 
 import android.graphics.Bitmap
-import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.text.TextRecognition
-import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
-import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedOutputStream
@@ -14,8 +10,6 @@ import java.io.FileOutputStream
 import java.io.OutputStreamWriter
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -23,7 +17,7 @@ import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 /**
- * 离线 OCR（ML Kit 中文识别 v2，bundled 模型，纯本地）+ 坐标聚类表格还原
+ * 离线 OCR（见 [OcrEngine]）+ 坐标聚类表格还原
  * + 纯 Kotlin 轻量级 OOXML（ZIP + XML）生成器：.docx / .xlsx / 带 BOM 的 .csv。
  * 严格不依赖 Apache POI。
  */
@@ -36,43 +30,33 @@ object OcrAndOfficeExportUtils {
         val right: Int,
         val bottom: Int,
         val block: Int,
+        /** 印章里的字 */
+        val stamp: Boolean = false,
     ) {
         val cy get() = (top + bottom) / 2f
         val height get() = max(1, bottom - top)
     }
 
-    data class OcrPage(val text: String, val lines: List<OcrLine>, val angles: List<Pair<Float, Int>> = emptyList()) {
-        /** 要把页面顺时针再转多少度文字才是正的（0/90/180/270）；拿不准时返回 0 */
-        fun uprightTurn(): Int {
-            val total = angles.sumOf { it.second }
-            if (total < 20) return 0
-            val votes = IntArray(4)
-            for ((deg, weight) in angles) votes[(((deg / 90f).roundToInt() % 4) + 4) % 4] += weight
-            val best = votes.indices.maxByOrNull { votes[it] } ?: 0
-            return if (best != 0 && votes[best] > total * 0.7) (4 - best) * 90 else 0
-        }
-    }
+    /** @param turn 不为 0 表示页面是横着或倒着的，要顺时针转这么多度才能认；此时没有文字结果 */
+    data class OcrPage(val text: String, val lines: List<OcrLine>, val turn: Int = 0)
 
-    private val recognizer by lazy {
-        TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
-    }
-
-    /** 识别一张（已转正的）位图 */
-    suspend fun recognize(bitmap: Bitmap): OcrPage = suspendCancellableCoroutine { cont ->
-        recognizer.process(InputImage.fromBitmap(bitmap, 0))
-            .addOnSuccessListener { r ->
-                val lines = ArrayList<OcrLine>()
-                val angles = ArrayList<Pair<Float, Int>>()
-                r.textBlocks.forEachIndexed { bi, block ->
-                    for (line in block.lines) {
-                        val box = line.boundingBox ?: continue
-                        lines += OcrLine(line.text, box.left, box.top, box.right, box.bottom, bi)
-                        if (line.text.length >= 3) angles += line.angle to line.text.length
-                    }
-                }
-                if (cont.isActive) cont.resume(OcrPage(r.text, lines, angles))
-            }
-            .addOnFailureListener { e -> if (cont.isActive) cont.resumeWithException(e) }
+    /** 识别一张位图 */
+    fun recognize(bitmap: Bitmap): OcrPage {
+        val engine = OcrEngine.instance ?: throw IllegalStateException("文字识别还没准备好")
+        val r = engine.recognize(PageFlattener.Image(PixelOps.pixelsOf(bitmap), bitmap.width, bitmap.height))
+        if (r.turn != 0) return OcrPage("", emptyList(), r.turn)
+        val (stamps, body) = r.lines.partition { it.stamp }
+        val sorted = OcrEngine.sortReading(body)
+        val ids = OcrEngine.paragraphIds(sorted)
+        // 上下边取字高而不是外接框：一行稍微斜一点，长行的外接框会比短行高很多，字号就比不准了
+        fun line(l: OcrEngine.Line, block: Int) = OcrLine(
+            l.text, l.box.left.roundToInt(), (l.box.cy - l.box.h / 2).roundToInt(),
+            l.box.right.roundToInt(), (l.box.cy + l.box.h / 2).roundToInt(), block, l.stamp
+        )
+        // 印章里的字排在正文后面，不打断句子
+        val lines = sorted.mapIndexed { i, l -> line(l, ids[i]) } +
+            stamps.mapIndexed { i, l -> line(l, (ids.lastOrNull() ?: 0) + 1 + i) }
+        return OcrPage(paragraphs(lines).joinToString("\n"), lines)
     }
 
     // ------------------------------------------------------------------
@@ -84,6 +68,7 @@ object OcrAndOfficeExportUtils {
         for (l in lines) {
             arr.put(JSONObject().apply {
                 put("t", l.text); put("l", l.left); put("tp", l.top); put("r", l.right); put("b", l.bottom); put("k", l.block)
+                if (l.stamp) put("s", true)
             })
         }
         return arr.toString()
@@ -95,7 +80,7 @@ object OcrAndOfficeExportUtils {
             val arr = JSONArray(json)
             (0 until arr.length()).map {
                 val o = arr.getJSONObject(it)
-                OcrLine(o.optString("t"), o.optInt("l"), o.optInt("tp"), o.optInt("r"), o.optInt("b"), o.optInt("k"))
+                OcrLine(o.optString("t"), o.optInt("l"), o.optInt("tp"), o.optInt("r"), o.optInt("b"), o.optInt("k"), o.optBoolean("s"))
             }
         } catch (e: Exception) {
             emptyList()
@@ -107,10 +92,10 @@ object OcrAndOfficeExportUtils {
     /** 按文本块合并成段落（中文行间不加空格） */
     fun paragraphs(lines: List<OcrLine>): List<String> {
         if (lines.isEmpty()) return emptyList()
-        val byBlock = lines.groupBy { it.block }.values.sortedBy { blk -> blk.minOf { it.top } }
+        val byBlock = lines.groupBy { it.block }.toSortedMap().values.toList()
         return byBlock.map { blk ->
             val sb = StringBuilder()
-            for (l in blk.sortedBy { it.top }) {
+            for (l in blk) {
                 if (sb.isNotEmpty()) {
                     val last = sb.last()
                     val first = l.text.firstOrNull() ?: ' '
@@ -126,7 +111,8 @@ object OcrAndOfficeExportUtils {
     // 表格行列还原：按 y 中心聚类成行，按左边界聚类成列锚点
     // ------------------------------------------------------------------
 
-    fun buildTable(lines: List<OcrLine>): List<List<String>> {
+    fun buildTable(all: List<OcrLine>): List<List<String>> {
+        val lines = all.filterNot { it.stamp }
         if (lines.isEmpty()) return emptyList()
         val hs = lines.map { it.height }.sorted()
         val hm = hs[hs.size / 2].toFloat()

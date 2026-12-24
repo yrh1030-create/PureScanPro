@@ -119,22 +119,45 @@ object DocumentEdgeDetector {
      * 模型结果明显更差时退回几何法。
      */
     internal fun pickFlattest(photo: PageFlattener.Image, shape: PageFlattener.Shape?, maxSide: Int, straighten: Boolean = true): PageFlattener.Image {
-        fun text(i: PageFlattener.Image) = if (straighten) PageFlattener.straightenText(i) ?: i else i
-        val base = if (shape == null) photo else PageFlattener.flatten(photo, shape, maxSide)
-        val m = model ?: return text(base)
-        val rough = PageFlattener.roughness(base)
+        val plan = pickPlan(photo, shape, maxSide, straighten) ?: return photo
+        return PageFlattener.render(photo, plan)
+    }
+
+    /** 只在缩略图上比较各种拉法，选出最平的一种；null 表示不用动 */
+    private fun pickPlan(photo: PageFlattener.Image, shape: PageFlattener.Shape?, maxSide: Int, straighten: Boolean): PageFlattener.Plan? {
+        val small = PageFlattener.shrink(photo, max(1, max(photo.w, photo.h) / 1100))
+
+        /** 方案 + 叠加文字行拉直之后的起伏 */
+        class Try(base: PageFlattener.Plan) {
+            private val look = PageFlattener.preview(small, photo, base)
+            private val lines = PageFlattener.textLines(look)
+            val before = PageFlattener.roughness(lines)
+            private val warp = if (straighten) PageFlattener.estimateTextWarp(lines, look.h) else null
+            val changed = warp != null
+            val plan = if (warp == null) base else PageFlattener.straightenPlan(base, warp)
+            val after: Float? by lazy {
+                if (warp == null) before else PageFlattener.roughness(PageFlattener.preview(small, photo, plan))
+            }
+        }
+
+        val geo = Try(if (shape == null) PageFlattener.identity(photo) else PageFlattener.flattenPlan(photo, shape, maxSide))
+        val asIs = geo.plan.takeIf { shape != null || geo.changed }
+        val m = model ?: return asIs
         val bend = shape?.bend ?: 0f
-        if (bend < 0.008f && (rough == null || rough < FLAT_ENOUGH)) return text(base)
-        val geo = text(base)
-        val ai = PageFlattener.flattenWithModel(photo, shape ?: PageFlattener.Shape(Quad.FULL), maxSide, m)?.let { text(it) } ?: return geo
-        val rg = PageFlattener.roughness(geo)
-        val ra = PageFlattener.roughness(ai)
+        // 纸边是直的，文字行本来就平、或者简单拉直后就平了：不必动用模型
+        if (bend < 0.008f) {
+            val rough = geo.before
+            if (rough == null || rough < FLAT_ENOUGH || (geo.after ?: 1f) < FLAT_ENOUGH) return asIs
+        }
+        val ai = PageFlattener.modelPlan(photo, small, shape ?: PageFlattener.Shape(Quad.FULL), maxSide, m)?.let { Try(it) } ?: return asIs
+        val rg = geo.after
+        val ra = ai.after
         return when {
-            rg == null || ra == null -> if (bend >= 0.02f) ai else geo
+            rg == null || ra == null -> if (bend >= 0.02f) ai.plan else asIs
             // 没有检测到纸边时模型缺少依据，必须明显更平才采用
-            shape == null -> if (ra < rg * 0.8f) ai else geo
-            ra <= rg * 2f + 0.0007f -> ai
-            else -> geo
+            shape == null -> if (ra < rg * 0.8f) ai.plan else asIs
+            ra <= rg * 2f + 0.0007f -> ai.plan
+            else -> asIs
         }
     }
 
