@@ -13,8 +13,8 @@ android {
         applicationId = "com.purescan.pro"
         minSdk = 24
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.3.0"
+        versionCode = 5
+        versionName = "1.4.0"
         vectorDrawables { useSupportLibrary = true }
         // 只打包主流手机 CPU 架构，显著减小 APK 体积（OpenCV / ML Kit 都带有 so 库）
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
@@ -55,7 +55,7 @@ android {
                 it.maxParallelForks = 4
                 it.setForkEvery(1) // OpenCV 动态库在同一个进程里只能加载一次
                 it.systemProperty("robolectric.graphicsMode", "NATIVE")
-                for (k in listOf("scan.samples", "scan.only", "scan.real", "scan.speed")) System.getProperty(k)?.let { d -> it.systemProperty(k, d) }
+                for (k in listOf("scan.samples", "scan.only", "scan.real", "scan.speed", "scan.split")) System.getProperty(k)?.let { d -> it.systemProperty(k, d) }
             }
         }
     }
@@ -107,11 +107,6 @@ dependencies {
     implementation("androidx.camera:camera-camera2:$camerax")
     implementation("androidx.camera:camera-lifecycle:$camerax")
     implementation("androidx.camera:camera-view:$camerax")
-
-    // ---------- Google ML Kit ----------
-    // 文档扫描（需要 Google Play 服务，国产机无 GMS 时自动回落到内置相机 + OpenCV）
-    implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0-beta1")
-    implementation("com.google.android.gms:play-services-base:18.5.0")
 
     // ---------- OpenCV（边缘检测 / 四角识别） ----------
     implementation("org.opencv:opencv:4.10.0")

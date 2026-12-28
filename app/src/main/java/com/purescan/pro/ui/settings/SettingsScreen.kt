@@ -35,22 +35,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
 import com.purescan.pro.BuildConfig
 import com.purescan.pro.ImportStyle
-import com.purescan.pro.ScanEngine
 import com.purescan.pro.appContainer
-import com.purescan.pro.scanner.ScannerEngineSelector
 import com.purescan.pro.utils.FilterType
 
 @Composable
 fun SettingsScreen(nav: NavController) {
-    val ctx = LocalContext.current
-    val settings = ctx.appContainer.settings
-    val engine by settings.engine.collectAsStateWithLifecycle()
-    val autoEnhance by settings.autoEnhance.collectAsStateWithLifecycle()
-    val autoDeskew by settings.autoDeskew.collectAsStateWithLifecycle()
+    val settings = LocalContext.current.appContainer.settings
     val defaultFilter by settings.defaultFilter.collectAsStateWithLifecycle()
     val autoShoot by settings.autoShoot.collectAsStateWithLifecycle()
     val importStyle by settings.importStyle.collectAsStateWithLifecycle()
-    val hasGms = ScannerEngineSelector.hasGms(ctx)
 
     Scaffold(
         topBar = {
@@ -59,86 +52,46 @@ fun SettingsScreen(nav: NavController) {
                 title = { Text("设置") }
             )
         }
-    ) { padding ->
-        Column(
-            Modifier
-                .padding(padding)
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp)
-        ) {
-            Section("云同步")
-            androidx.compose.material3.OutlinedButton(
-                onClick = { nav.navigate(com.purescan.pro.ui.Routes.CLOUD) },
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("夸克网盘 / WebDAV 自动上传（WiFi 下）") }
-            HorizontalDivider(Modifier.padding(vertical = 12.dp))
+    ) { padding -> SettingsContent(defaultFilter, importStyle, autoShoot, settings::setDefaultFilter, settings::setImportStyle, settings::setAutoShoot, Modifier.padding(padding)) }
+}
 
-            Section("扫描")
-            SwitchRow("自动拍", "默认关。打开后纸张对准会自己按快门", autoShoot) { settings.setAutoShoot(it) }
-            listOf(ScanEngine.AUTO, ScanEngine.MLKIT).filter { it == ScanEngine.AUTO || hasGms }.forEach { e ->
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .selectable(selected = engine == e, onClick = { settings.setEngine(e) })
-                        .padding(vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    RadioButton(selected = engine == e || (e == ScanEngine.AUTO && engine == ScanEngine.BUILTIN), onClick = { settings.setEngine(e) })
-                    Column {
-                        Text(e.label)
-                        Text(e.desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
-                    }
-                }
-            }
-            HorizontalDivider(Modifier.padding(vertical = 12.dp))
+/** 平时用不着进来；点一下就保存 */
+@Composable
+fun SettingsContent(
+    filter: FilterType, importStyle: ImportStyle, autoShoot: Boolean,
+    onFilter: (FilterType) -> Unit, onImport: (ImportStyle) -> Unit, onAutoShoot: (Boolean) -> Unit, modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp)
+    ) {
+        Section("以后扫出来的样子")
+        FilterType.entries.sortedBy { it == FilterType.ORIGINAL }.forEach { f -> Choice(f.label, f.desc, filter == f) { onFilter(f) } }
+        HorizontalDivider(Modifier.padding(vertical = 12.dp))
+        Section("Word、Excel、PDF 导入后的样子")
+        ImportStyle.entries.forEach { st -> Choice(st.label, st.desc, importStyle == st) { onImport(st) } }
+        HorizontalDivider(Modifier.padding(vertical = 12.dp))
+        SwitchRow("自动拍", "打开后，纸对准了会自己按快门", autoShoot, onAutoShoot)
+        Spacer(Modifier.height(16.dp))
+        Text("全能纯净扫 ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+    }
+}
 
-            Section("画质")
-            SwitchRow("AI 自动增强", "拍照 / 导入后自动检测模糊、暗淡、噪点并增强", autoEnhance) { settings.setAutoEnhance(it) }
-            SwitchRow("文字行拉直", "纸拱起、折过、拍歪时，把弯的文字和表格线拉平", autoDeskew) { settings.setAutoDeskew(it) }
-            Spacer(Modifier.height(8.dp))
-            Text("新扫描页面默认滤镜", style = MaterialTheme.typography.labelLarge)
-            FilterType.entries.forEach { f ->
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .selectable(selected = defaultFilter == f, onClick = { settings.setDefaultFilter(f) })
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    RadioButton(selected = defaultFilter == f, onClick = { settings.setDefaultFilter(f) })
-                    Column {
-                        Text(f.label)
-                        Text(f.desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
-                    }
-                }
-            }
-            HorizontalDivider(Modifier.padding(vertical = 12.dp))
-
-            Section("导入 Word / Excel / PDF 时")
-            ImportStyle.entries.forEach { st ->
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .selectable(selected = importStyle == st, onClick = { settings.setImportStyle(st) })
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    RadioButton(selected = importStyle == st, onClick = { settings.setImportStyle(st) })
-                    Column {
-                        Text(st.label)
-                        Text(st.desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
-                    }
-                }
-            }
-            HorizontalDivider(Modifier.padding(vertical = 12.dp))
-
-            Section("关于")
-            Text("全能纯净扫 PureScan Pro  v${BuildConfig.VERSION_NAME}")
-            Text(
-                "扫描、OCR、去手写、格式转换均在手机本地完成，无广告；只有在你开启云同步后，才会把文档 PDF 上传到你自己的网盘。",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline
-            )
+@Composable
+private fun Choice(title: String, desc: String, on: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .selectable(selected = on, onClick = onClick)
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        RadioButton(selected = on, onClick = onClick)
+        Column {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(desc, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.outline)
         }
     }
 }

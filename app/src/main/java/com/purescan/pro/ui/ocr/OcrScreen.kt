@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,8 +25,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -89,7 +89,7 @@ class OcrViewModel(app: Application, state: SavedStateHandle) : AndroidViewModel
                 repo.ocrPage(p.id, force = true)
                 progress.value = (i + 1) to todo.size
             }
-            messages.emit("识别完成，共 ${todo.size} 页")
+            messages.emit("认好了，共 ${todo.size} 页")
         } catch (e: Exception) {
             messages.emit("识别失败：${e.message}")
         } finally {
@@ -114,19 +114,22 @@ fun OcrScreen(nav: NavController, vm: OcrViewModel = viewModel()) {
     fun copy(text: String) {
         val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText("OCR", text))
-        ctx.toast("已复制到剪贴板")
+        ctx.toast("已复制，去粘贴吧")
     }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 navigationIcon = { IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") } },
-                title = { Text("识别文字（离线 OCR）") },
-                actions = {
-                    IconButton(onClick = { copy(pages.mapNotNull { it.ocrText }.joinToString("\n\n")) }) { Icon(Icons.Default.ContentCopy, "复制全部") }
-                    IconButton(onClick = { vm.run(force = true) }, enabled = progress == null) { Icon(Icons.Default.Refresh, "重新识别") }
-                }
+                title = { Text("提取文字") },
+                actions = { TextButton(onClick = { vm.run(force = true) }, enabled = progress == null) { Text("重新认") } }
             )
+        },
+        bottomBar = {
+            Button(
+                onClick = { copy(pages.mapNotNull { it.ocrText }.joinToString("\n\n")) }, enabled = progress == null && pages.any { !it.ocrText.isNullOrBlank() },
+                modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp).height(56.dp)
+            ) { Text("复制全部文字", style = MaterialTheme.typography.titleMedium) }
         }
     ) { padding ->
         Column(
@@ -136,7 +139,7 @@ fun OcrScreen(nav: NavController, vm: OcrViewModel = viewModel()) {
         ) {
             progress?.let { (d, t) ->
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                    Text("正在离线识别 $d / $t 页…", style = MaterialTheme.typography.bodySmall)
+                    Text("正在认字，第 $d / $t 页…", style = MaterialTheme.typography.bodySmall)
                     Spacer(Modifier.height(4.dp))
                     LinearProgressIndicator(progress = { if (t > 0) d.toFloat() / t else 0f }, modifier = Modifier.fillMaxWidth())
                 }
@@ -155,14 +158,14 @@ fun OcrScreen(nav: NavController, vm: OcrViewModel = viewModel()) {
                                 ) { PageImage(p.imagePath, p.rotationDegrees, Modifier.fillMaxSize(), sizePx = 200) }
                                 Spacer(Modifier.width(10.dp))
                                 Text("第 ${i + 1} 页", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                                TextButton(onClick = { copy(text) }) { Text("复制") }
+                                TextButton(onClick = { copy(text) }) { Text("复制这页") }
                                 TextButton(onClick = { vm.save(p.id, text) }, enabled = text != (p.ocrText ?: "")) { Text("保存") }
                             }
                             Spacer(Modifier.height(8.dp))
                             OutlinedTextField(
                                 value = text,
                                 onValueChange = { text = it },
-                                placeholder = { Text(if (p.ocrJson == null) "等待识别…" else "（未识别到文字）") },
+                                placeholder = { Text(if (p.ocrJson == null) "等一下…" else "（这页没有认出字）") },
                                 modifier = Modifier.fillMaxWidth(),
                                 minLines = 3,
                                 textStyle = MaterialTheme.typography.bodyMedium

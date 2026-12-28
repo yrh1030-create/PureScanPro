@@ -25,6 +25,7 @@ import com.purescan.pro.ui.components.CropEditor
 import com.purescan.pro.ui.components.toast
 import com.purescan.pro.utils.BitmapUtils
 import com.purescan.pro.utils.DocumentEdgeDetector
+import com.purescan.pro.utils.NPoint
 import com.purescan.pro.utils.Quad
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,7 +36,7 @@ class RecropViewModel(app: Application, state: SavedStateHandle) : AndroidViewMo
     private val repo = app.appContainer.repository
     val pageId: Long = state.get<Long>("pageId") ?: -1L
 
-    class Loaded(val bitmap: ImageBitmap, val initial: Quad, val auto: Quad?, val hasRaw: Boolean)
+    class Loaded(val bitmap: ImageBitmap, val initial: Quad, val auto: Quad?)
 
     val loaded = MutableStateFlow<Loaded?>(null)
     val failed = MutableStateFlow(false)
@@ -55,8 +56,14 @@ class RecropViewModel(app: Application, state: SavedStateHandle) : AndroidViewMo
             }
             val auto = withContext(Dispatchers.Default) { DocumentEdgeDetector.detect(bmp) }
             val current = if (p.rawPath != null) Quad.decode(p.cropQuad) else null
-            loaded.value = Loaded(bmp.asImageBitmap(), current ?: auto ?: Quad.FULL, auto, p.rawPath != null)
+            loaded.value = Loaded(bmp.asImageBitmap(), inside(current ?: auto ?: Quad.FULL), auto)
         }
+    }
+
+    /** 纸伸到画面外时四角会在照片外面，拉回来才点得着 */
+    private fun inside(q: Quad): Quad {
+        fun c(p: NPoint) = NPoint(p.x.coerceIn(0f, 1f), p.y.coerceIn(0f, 1f))
+        return Quad(c(q.tl), c(q.tr), c(q.br), c(q.bl))
     }
 
     fun apply(q: Quad, onDone: () -> Unit) = viewModelScope.launch {
@@ -89,8 +96,8 @@ fun RecropScreen(nav: NavController, vm: RecropViewModel = viewModel()) {
             bitmap = l.bitmap,
             initial = l.initial,
             autoQuad = l.auto,
-            title = if (l.hasRaw) "重新裁剪（基于原始拍摄图）" else "裁剪页面",
-            confirmText = "应用",
+            title = "拖四个圆点，框住要留下的部分",
+            confirmText = "好了",
             onConfirm = { q -> vm.apply(q) { nav.popBackStack() } },
             onCancel = { nav.popBackStack() }
         )

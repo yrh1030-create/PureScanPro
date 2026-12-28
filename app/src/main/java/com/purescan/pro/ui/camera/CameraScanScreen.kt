@@ -360,7 +360,7 @@ fun CameraScanScreen(nav: NavController, vm: CameraViewModel = viewModel()) {
             Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("需要相机权限", color = Color.White)
                 Spacer(Modifier.height(12.dp))
-                Button(onClick = { permLauncher.launch(Manifest.permission.CAMERA) }) { Text("授予权限") }
+                Button(onClick = { permLauncher.launch(Manifest.permission.CAMERA) }) { Text("允许使用相机") }
             }
         }
         if (flash) Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.6f)))
@@ -383,7 +383,7 @@ fun CameraScanScreen(nav: NavController, vm: CameraViewModel = viewModel()) {
         }
         if (frameQuad != null) {
             Text(
-                "请将证件放入框内，对齐边缘后拍摄",
+                "把证件放进框里，再按快门",
                 color = Color.White,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -402,7 +402,7 @@ fun CameraScanScreen(nav: NavController, vm: CameraViewModel = viewModel()) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Box(Modifier.size(72.dp, 88.dp), contentAlignment = Alignment.BottomStart) {
+            Box(Modifier.size(78.dp, 88.dp), contentAlignment = Alignment.BottomStart) {
                 val last = pages.lastOrNull()
                 if (!vm.single && last != null && freshPage == null) {
                     PageImage(
@@ -429,9 +429,9 @@ fun CameraScanScreen(nav: NavController, vm: CameraViewModel = viewModel()) {
                     .background(if (capturing) Color.Gray else Color.White)
                     .clickable(enabled = granted && !capturing && !working) { capture(false) }
             )
-            Box(Modifier.size(width = 72.dp, height = 48.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(width = 78.dp, height = 52.dp), contentAlignment = Alignment.Center) {
                 if (!vm.single && !vm.retakeOnly) {
-                    Button(onClick = { finishBatch() }, enabled = captured > 0 && !working, contentPadding = PaddingValues(0.dp), modifier = Modifier.fillMaxSize()) { Text("完成") }
+                    Button(onClick = { finishBatch() }, enabled = captured > 0 && !working, contentPadding = PaddingValues(0.dp), modifier = Modifier.fillMaxSize()) { Text("拍完了", style = MaterialTheme.typography.titleSmall) }
                 }
             }
         }
@@ -444,7 +444,7 @@ fun CameraScanScreen(nav: NavController, vm: CameraViewModel = viewModel()) {
             autoShoot && hold == AutoCaptureDetector.State.SAME_PAGE -> "拍好了，请翻到下一页"
             autoShoot && hold == AutoCaptureDetector.State.HOLD -> "对准了，别动"
             autoShoot -> "把纸放进画面，会自动拍"
-            pages.isEmpty() -> "对准后按快门，摊开的左右两页会自动分开"
+            pages.isEmpty() -> "对准后按快门；摊开的书会自动分成两页"
             else -> null
         }
         if (tip != null && granted) {
@@ -488,6 +488,8 @@ fun CameraScanScreen(nav: NavController, vm: CameraViewModel = viewModel()) {
                 pages, id,
                 onRetake = { vm.retakeTarget.value = it; vm.fresh.value = null; review = null },
                 onDelete = { vm.deletePage(it) },
+                onSplit = { vm.splitPage(it) },
+                onJoin = { vm.joinPages(it) },
                 onClose = { review = null }
             )
         }

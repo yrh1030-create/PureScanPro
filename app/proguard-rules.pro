@@ -1,11 +1,6 @@
 # ---------- OpenCV ----------
 -keep class org.opencv.** { *; }
 
-# ---------- ML Kit / GMS ----------
--keep class com.google.mlkit.** { *; }
--keep class com.google.android.gms.internal.mlkit_** { *; }
--dontwarn com.google.mlkit.**
-
 # ---------- Room ----------
 -keep class * extends androidx.room.RoomDatabase
 -keep @androidx.room.Entity class *

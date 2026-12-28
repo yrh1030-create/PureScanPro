@@ -7,7 +7,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,22 +20,25 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.IosShare
+import androidx.compose.material.icons.filled.Label
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material.icons.outlined.FileCopy
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.purescan.pro.data.DocumentWithInfo
+import com.purescan.pro.ui.components.MenuRow
 import com.purescan.pro.ui.components.PageImage
 import com.purescan.pro.ui.theme.WeChatGreen
 import java.text.SimpleDateFormat
@@ -56,14 +59,11 @@ import java.util.Locale
 /** 列表里对一份文档能做的事 */
 class DocActions(
     val open: (DocumentWithInfo) -> Unit,
+    /** 选中 / 取消（多选时） */
     val toggle: (DocumentWithInfo) -> Unit,
     val wechat: (DocumentWithInfo) -> Unit,
-    val word: (DocumentWithInfo) -> Unit,
-    val shareOther: (DocumentWithInfo) -> Unit,
-    val rename: (DocumentWithInfo) -> Unit,
-    val category: (DocumentWithInfo) -> Unit,
-    val pin: (DocumentWithInfo) -> Unit,
-    val delete: (DocumentWithInfo) -> Unit,
+    /** 弹出这份文档的菜单 */
+    val menu: (DocumentWithInfo) -> Unit,
 )
 
 /** 长标题省略中间，保留开头和结尾（结尾往往才是“施工合同”“第19期”） */
@@ -87,20 +87,20 @@ private fun Thumb(d: DocumentWithInfo, busy: Boolean, modifier: Modifier) {
     }
 }
 
+/** 一份文档的菜单 */
 @Composable
-private fun DocMenu(expanded: Boolean, dismiss: () -> Unit, d: DocumentWithInfo, a: DocActions) {
-    DropdownMenu(expanded = expanded, onDismissRequest = dismiss) {
-        @Composable
-        fun item(label: String, color: Color = Color.Unspecified, f: (DocumentWithInfo) -> Unit) =
-            DropdownMenuItem(text = { Text(label, color = color) }, onClick = { dismiss(); f(d) })
-        item("发送到微信") { a.wechat(it) }
-        item("其他分享") { a.shareOther(it) }
-        item("转 Word") { a.word(it) }
-        item("改名") { a.rename(it) }
-        item("改分类") { a.category(it) }
-        item(if (d.doc.isPinned) "取消置顶" else "置顶") { a.pin(it) }
-        item("删除", MaterialTheme.colorScheme.error) { a.delete(it) }
-    }
+fun DocMenu(
+    d: DocumentWithInfo, onWeChat: () -> Unit, onWord: () -> Unit, onShare: () -> Unit, onRename: () -> Unit,
+    onCategory: () -> Unit, onPin: () -> Unit, onSelect: () -> Unit, onDelete: () -> Unit,
+) {
+    MenuRow(Icons.Default.Send, "发送到微信", tint = WeChatGreen, onClick = onWeChat)
+    MenuRow(Icons.Default.IosShare, "发到其他地方", onClick = onShare)
+    MenuRow(Icons.Default.Description, "转成 Word", onClick = onWord)
+    MenuRow(Icons.Default.Edit, "改名字", onClick = onRename)
+    MenuRow(Icons.Default.Label, "换分类", onClick = onCategory)
+    MenuRow(Icons.Default.PushPin, if (d.doc.isPinned) "不再置顶" else "放到最前面", onClick = onPin)
+    MenuRow(Icons.Default.Checklist, "选多份", "一起发送、合并成一份、一起删除", onClick = onSelect)
+    MenuRow(Icons.Default.Delete, "删除", tint = MaterialTheme.colorScheme.error, onClick = onDelete)
 }
 
 @Composable
@@ -109,10 +109,8 @@ fun DocRow(
     organizing: Boolean,
     selected: Boolean,
     selecting: Boolean,
-    showQuick: Boolean,
     actions: DocActions,
 ) {
-    var menu by remember { mutableStateOf(false) }
     val busy = d.processingCount > 0
     Column {
         Row(
@@ -120,13 +118,13 @@ fun DocRow(
                 .fillMaxWidth()
                 .combinedClickable(
                     onClick = { if (selecting) actions.toggle(d) else actions.open(d) },
-                    onLongClick = { menu = true }
+                    onLongClick = { actions.menu(d) }
                 )
                 .padding(start = 18.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Thumb(d, busy, Modifier.size(68.dp))
-            Spacer(Modifier.width(14.dp))
+            Thumb(d, busy, Modifier.size(64.dp))
+            Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (d.doc.isPinned) {
@@ -134,7 +132,7 @@ fun DocRow(
                         Spacer(Modifier.width(4.dp))
                     }
                     Text(
-                        shortTitle(d.doc.title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium,
+                        shortTitle(d.doc.title, 12), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium,
                         maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -142,13 +140,11 @@ fun DocRow(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     val gray = MaterialTheme.colorScheme.outline
                     when {
-                        busy -> Text("正在自动处理，剩 ${d.processingCount} 页", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
-                        organizing -> Text("正在识别文字和标题…", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+                        busy -> Text("处理中，剩 ${d.processingCount} 页", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+                        organizing -> Text("正在认字、起名…", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
                         else -> {
-                            Text(formatDocTime(d.doc.updatedAt), style = MaterialTheme.typography.bodyMedium, color = gray, maxLines = 1)
-                            Text("  |  ", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outlineVariant)
-                            Icon(Icons.Outlined.FileCopy, "页数", Modifier.size(14.dp), tint = gray)
-                            Text(" ${d.pageCount}", style = MaterialTheme.typography.bodyMedium, color = gray)
+                            Text(formatDocTime(d.doc.updatedAt).substring(5, 10), style = MaterialTheme.typography.bodyMedium, color = gray, maxLines = 1)
+                            Text("   ${d.pageCount} 页", style = MaterialTheme.typography.bodyMedium, color = gray)
                             if (d.cloudSynced) {
                                 Spacer(Modifier.width(8.dp))
                                 Icon(Icons.Default.CloudDone, "已传到网盘", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
@@ -156,55 +152,35 @@ fun DocRow(
                         }
                     }
                 }
-                DocMenu(menu, { menu = false }, d, actions)
             }
-            Checkbox(
-                checked = selected, onCheckedChange = { actions.toggle(d) },
-                colors = CheckboxDefaults.colors(uncheckedColor = MaterialTheme.colorScheme.outlineVariant)
-            )
-        }
-        if (showQuick) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                QuickButton("发微信", WeChatGreen, Color.White, Modifier.weight(1f)) { actions.wechat(d) }
-                QuickButton("转 Word", MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurface, Modifier.weight(1f)) { actions.word(d) }
-                QuickButton("其他分享", MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurface, Modifier.weight(1f)) { actions.shareOther(d) }
+            if (selecting) Checkbox(checked = selected, onCheckedChange = { actions.toggle(d) })
+            else {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (busy) MaterialTheme.colorScheme.outlineVariant else WeChatGreen)
+                        .clickable(enabled = !busy) { actions.wechat(d) }
+                        .padding(horizontal = 12.dp, vertical = 9.dp)
+                ) { Text("发微信", color = Color.White, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold) }
+                IconButton(onClick = { actions.menu(d) }) { Icon(Icons.Default.MoreVert, "更多", tint = MaterialTheme.colorScheme.outline) }
             }
-            Spacer(Modifier.height(6.dp))
         }
     }
 }
 
 @Composable
-private fun QuickButton(label: String, bg: Color, fg: Color, modifier: Modifier, onClick: () -> Unit) {
-    Box(
-        modifier
-            .height(42.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(bg)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) { Text(label, color = fg, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium) }
-}
-
-@Composable
 fun DocGridCell(d: DocumentWithInfo, organizing: Boolean, selected: Boolean, selecting: Boolean, actions: DocActions) {
-    var menu by remember { mutableStateOf(false) }
     Column(
         Modifier
             .clip(RoundedCornerShape(10.dp))
             .combinedClickable(
                 onClick = { if (selecting) actions.toggle(d) else actions.open(d) },
-                onLongClick = { menu = true }
+                onLongClick = { actions.menu(d) }
             )
     ) {
         Box {
             Thumb(d, d.processingCount > 0, Modifier.fillMaxWidth().aspectRatio(0.76f))
-            Checkbox(checked = selected, onCheckedChange = { actions.toggle(d) }, modifier = Modifier.align(Alignment.TopEnd))
+            if (selecting) Checkbox(checked = selected, onCheckedChange = { actions.toggle(d) }, modifier = Modifier.align(Alignment.TopEnd))
             Surface(color = Color.Black.copy(alpha = 0.5f), shape = RoundedCornerShape(topStart = 8.dp), modifier = Modifier.align(Alignment.BottomEnd)) {
                 Text("${d.pageCount} 页", color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
             }
@@ -214,6 +190,5 @@ fun DocGridCell(d: DocumentWithInfo, organizing: Boolean, selected: Boolean, sel
             if (organizing) "正在识别标题…" else formatDocTime(d.doc.updatedAt).substring(5),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(bottom = 4.dp)
         )
-        DocMenu(menu, { menu = false }, d, actions)
     }
 }

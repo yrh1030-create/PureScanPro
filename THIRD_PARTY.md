@@ -6,7 +6,6 @@
 | PP-OCRv6 small 检测、识别模型（`app/src/main/assets/ocr_det.onnx`、`ocr_rec.onnx`、`ocr_dict.txt`） | 离线文字识别 | Apache-2.0 | https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx ，https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx |
 | ONNX Runtime | 在手机上离线运行上面的模型 | MIT | https://github.com/microsoft/onnxruntime |
 | OpenCV | 纸张边缘检测 | Apache-2.0 | https://github.com/opencv/opencv |
-| Google ML Kit | 系统自带的文档扫描入口（可选） | Google APIs 服务条款 | https://developers.google.com/ml-kit |
 | CameraX / Compose / Room / WorkManager | 相机、界面、数据库、后台任务 | Apache-2.0 | https://developer.android.com/jetpack |
 | OkHttp、Coil | 网络、图片加载 | Apache-2.0 | https://github.com/square/okhttp ，https://github.com/coil-kt/coil |
 

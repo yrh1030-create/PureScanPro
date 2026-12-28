@@ -318,7 +318,7 @@ class DocumentRepository(
     }
 
     /**
-     * 外部图片批量加入（ML Kit 扫描结果 autoCrop=false；相册导入 autoCrop=true）。
+     * 外部图片批量加入，autoCrop=true 时自动切边、分页。
      */
     suspend fun addUriPages(
         docId: Long,
@@ -501,10 +501,10 @@ class DocumentRepository(
             // 摊开的装订本：第二页单独成页，排在这一页后面
             if (found.size > 1) addSplitPage(page, srcPath, src, found[1])
             val quad = shape?.quad
-            val cur = DocumentEdgeDetector.flatten(src, shape, straighten = settings.autoDeskew.value)
+            val cur = DocumentEdgeDetector.flatten(src, shape, straighten = true)
             val changed = cur !== src
             if (changed) src.recycle()
-            val ai = page.aiEnhance || (settings.autoEnhance.value && AiEnhanceUtils.analyze(cur).needsEnhance)
+            val ai = page.aiEnhance || (AiEnhanceUtils.analyze(cur).needsEnhance)
             val f = if (changed) store.newPageFile("orig") else null
             val newOriginal = f?.path ?: srcPath
             // 存底图和出成品同时进行，成品直接用内存里的图，不再从文件读一遍
@@ -542,10 +542,10 @@ class DocumentRepository(
 
     private suspend fun addSplitPage(first: PageEntity, srcPath: String, src: Bitmap, shape: PageFlattener.Shape) {
         if (pageDao.splitChildren(first.id).isNotEmpty()) return // 上次处理到一半被中断，已经分过了
-        val flat = DocumentEdgeDetector.flatten(src, shape, straighten = settings.autoDeskew.value)
+        val flat = DocumentEdgeDetector.flatten(src, shape, straighten = true)
         val orig = store.newPageFile("orig")
         BitmapUtils.saveJpeg(flat, orig, 92)
-        val ai = settings.autoEnhance.value && AiEnhanceUtils.analyze(flat).needsEnhance
+        val ai = AiEnhanceUtils.analyze(flat).needsEnhance
         if (flat !== src) flat.recycle()
         val raw = store.newPageFile("raw")
         File(srcPath).copyTo(raw, overwrite = true) // 各留一份原图，删掉其中一页不影响另一页重新裁剪
@@ -698,6 +698,52 @@ class DocumentRepository(
             docDao.touch(p.documentId, now())
         }
         scheduleProcess(id)
+    }
+
+    /**
+     * 手动把一页从中间分成两页（自动没分开时用）。按用户看到的左右来分：找得到书缝就沿书缝，找不到就从正中间。
+     * 两页都从原始照片重新拉平，不是把成品剪开。
+     */
+    suspend fun splitPage(id: Long) = withContext(Dispatchers.Default) {
+        val p = pageDao.get(id) ?: return@withContext
+        if (p.splitOf != null || pageDao.splitChildren(id).isNotEmpty()) return@withContext
+        val path = p.rawPath ?: p.originalPath
+        val whole = (if (p.rawPath != null) Quad.decode(p.cropQuad) else null) ?: Quad.FULL
+        val turn = ((p.rotationDegrees % 360) + 360) % 360
+        val small = BitmapUtils.decodeSampled(path, 1280) ?: return@withContext
+        val halves = try { DocumentEdgeDetector.cutInTwo(small, whole, turned = turn % 180 != 0) } finally { small.recycle() }
+        // 倒着、转过的页：照片里靠后的那半才是用户看到的左页
+        val (left, right) = if (turn == 90 || turn == 180) halves.second to halves.first else halves
+        val raw = store.newPageFile("raw")
+        withContext(Dispatchers.IO) { File(path).copyTo(raw, overwrite = true) }
+        lockFor(id).withLock { pageDao.clearOcr(id); pageDao.setRecrop(id, path, left.encode()) }
+        val second = orderMutex.withLock {
+            normalizeOrders(p.documentId)
+            val at = (pageDao.get(id) ?: return@withLock null).pageOrder + 1
+            pageDao.shiftOrders(p.documentId, at, 1)
+            pageDao.insert(
+                PageEntity(
+                    documentId = p.documentId, imagePath = raw.path, originalPath = raw.path, rawPath = raw.path, pageOrder = at,
+                    rotationDegrees = p.rotationDegrees, filterType = p.filterType, scanSim = p.scanSim, aiEnhance = p.aiEnhance,
+                    cropQuad = right.encode(), pendingInit = true, isProcessing = true, splitOf = id,
+                )
+            )
+        }
+        docDao.touch(p.documentId, now())
+        scheduleProcess(id)
+        if (second != null) scheduleProcess(second) else safeDelete(raw.path)
+    }
+
+    /** 分错了：把同一张照片分出来的两页合回一页 */
+    suspend fun joinPages(id: Long) = withContext(Dispatchers.Default) {
+        val asked = pageDao.get(id) ?: return@withContext
+        val first = asked.splitOf?.let { pageDao.get(it) } ?: asked
+        val second = pageDao.splitChildren(first.id).firstOrNull() ?: return@withContext
+        val a = Quad.decode(first.cropQuad)
+        val b = Quad.decode(second.cropQuad)
+        deletePages(listOf(second.id))
+        pageDao.clearOcr(first.id)
+        recropPage(first.id, if (a != null && b != null) DocumentEdgeDetector.union(a, b) else Quad.FULL)
     }
 
     /** 替换底图（去手写结果覆盖当前页） */

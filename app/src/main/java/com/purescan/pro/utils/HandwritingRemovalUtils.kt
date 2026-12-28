@@ -25,7 +25,8 @@ object HandwritingRemovalUtils {
     data class ColorOptions(
         val blue: Boolean = true,
         val red: Boolean = true,
-        val pencil: Boolean = true,
+        /** 默认不擦：照片里印刷字常常发灰，和铅笔分不开，擦了会把正文弄花 */
+        val pencil: Boolean = false,
         val otherColors: Boolean = true,
     )
 
@@ -62,7 +63,11 @@ object HandwritingRemovalUtils {
     // 模式一：去彩笔 / 蓝黑笔 / 红笔 / 铅笔
     // ------------------------------------------------------------------
 
-    fun removeColoredInk(src: Bitmap, opt: ColorOptions): Result {
+    /**
+     * @param paper 同一页去过阴影、白底黑字的成品（和 src 一样大）。给了就在 src 上找彩色笔迹、从 paper 上擦掉，
+     * 印刷字和纸面都用干净的那份，不会发灰、不带纸纹。
+     */
+    fun removeColoredInk(src: Bitmap, opt: ColorOptions, paper: Bitmap? = null): Result {
         val w = src.width
         val h = src.height
         val n = w * h
@@ -128,7 +133,19 @@ object HandwritingRemovalUtils {
         for (i in 0 until n) {
             if (halo[i] && !removed[i] && !lines[i] && !veryDark[i] && lum[i] > 120) px[i] = WHITE
         }
-        return Result(restore, PixelOps.bitmapOf(px, w, h))
+        if (paper == null || paper.width != w || paper.height != h) return Result(restore, PixelOps.bitmapOf(px, w, h))
+        restore.recycle()
+        val clean = PixelOps.pixelsOf(paper)
+        val base = PixelOps.bitmapOf(clean, w, h)
+        val rim = PixelOps.dilate(removed, w, h, 3)
+        for (i in 0 until n) {
+            val c = clean[i]
+            val ch = max(PixelOps.red(c), max(PixelOps.green(c), PixelOps.blue(c))) - min(PixelOps.red(c), min(PixelOps.green(c), PixelOps.blue(c)))
+            // 成品里笔迹会加深变粗一点：紧挨着的彩色边也擦掉，黑字不动
+            if (removed[i] || (halo[i] && !veryDark[i] && !lines[i]) || (rim[i] && ch >= 22 && !lines[i])) clean[i] = WHITE
+            else if (lines[i] && ch >= 22) clean[i] = PixelOps.gray(min(lum[i], 70))
+        }
+        return Result(base, PixelOps.bitmapOf(clean, w, h))
     }
 
     // ------------------------------------------------------------------
@@ -138,7 +155,7 @@ object HandwritingRemovalUtils {
     /**
      * @param sensitivity 0..1，越大清除越激进
      */
-    fun removeAllHandwriting(src: Bitmap, sensitivity: Float, opt: ColorOptions = ColorOptions()): Result {
+    fun removeAllHandwriting(src: Bitmap, sensitivity: Float, opt: ColorOptions = ColorOptions(), paper: Bitmap? = null): Result {
         model?.let { m ->
             if (m.isAvailable()) {
                 val mask = runCatching { m.predictHandwritingMask(src) }.getOrNull()
@@ -146,7 +163,7 @@ object HandwritingRemovalUtils {
             }
         }
         // 先去掉彩色 / 铅笔迹
-        val color = removeColoredInk(src, opt)
+        val color = removeColoredInk(src, opt, paper)
         val cleaned = color.cleaned
         val w = cleaned.width
         val h = cleaned.height

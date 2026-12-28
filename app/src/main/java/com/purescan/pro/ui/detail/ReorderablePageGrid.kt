@@ -22,7 +22,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
-import androidx.compose.material.icons.filled.Rotate90DegreesCcw
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -53,7 +52,7 @@ import kotlinx.coroutines.launch
 
 /**
  * 缩略图网格：长按拖拽任意页面调整页码顺序（自定义实现，无第三方依赖），
- * 每页右下角快捷“旋转 90°”按钮，左下角实时页码角标；多选模式下点选勾选。
+ * 左下角实时页码角标；多选模式下点选勾选。
  */
 @Composable
 fun ReorderablePageGrid(
@@ -61,7 +60,6 @@ fun ReorderablePageGrid(
     selectMode: Boolean,
     selected: Set<Long>,
     onClick: (PageEntity, Int) -> Unit,
-    onRotate: (PageEntity) -> Unit,
     onReorder: (List<Long>) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -133,10 +131,10 @@ fun ReorderablePageGrid(
     }
 
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(108.dp),
+        columns = GridCells.Adaptive(150.dp),
         state = gridState,
         modifier = modifier,
-        contentPadding = PaddingValues(12.dp),
+        contentPadding = PaddingValues(16.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -191,7 +189,6 @@ fun ReorderablePageGrid(
                     isSelected = isSelected,
                     highlight = dragging,
                     onClick = { if (!suppressClick) onClick(page, index) },
-                    onRotate = { onRotate(page) },
                 )
             }
         }
@@ -206,7 +203,6 @@ private fun PageCard(
     isSelected: Boolean,
     highlight: Boolean,
     onClick: () -> Unit,
-    onRotate: () -> Unit,
 ) {
     val shape = RoundedCornerShape(8.dp)
     Box(
@@ -222,7 +218,7 @@ private fun PageCard(
             )
             .clickable(onClick = onClick)
     ) {
-        PageImage(page.imagePath, page.rotationDegrees, Modifier.fillMaxSize().padding(3.dp), sizePx = 360)
+        PageImage(page.imagePath, page.rotationDegrees, Modifier.fillMaxSize().padding(3.dp), sizePx = 500)
         if (page.isProcessing) {
             CircularProgressIndicator(
                 Modifier
@@ -251,20 +247,6 @@ private fun PageCard(
                     .padding(4.dp)
                     .background(Color.White, CircleShape)
             )
-        } else {
-            // 快捷旋转 90°
-            Box(
-                Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(4.dp)
-                    .size(30.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.55f))
-                    .clickable(onClick = onRotate),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Default.Rotate90DegreesCcw, "旋转 90°", tint = Color.White, modifier = Modifier.size(18.dp).graphicsLayer(scaleX = -1f))
-            }
         }
     }
 }

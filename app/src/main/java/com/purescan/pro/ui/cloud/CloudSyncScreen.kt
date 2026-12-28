@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardOptions
@@ -25,9 +24,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -42,6 +39,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,10 +63,10 @@ import com.purescan.pro.cloud.WebDavProvider
 import com.purescan.pro.ui.Routes
 import com.purescan.pro.ui.components.toast
 import com.purescan.pro.utils.PdfQuality
-import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 /** 云同步设置：扫描存本地，连上 WiFi 自动上传到夸克网盘 / WebDAV */
 @Composable
@@ -80,6 +78,7 @@ fun CloudSyncScreen(nav: NavController) {
     val scope = rememberCoroutineScope()
 
     var testing by remember { mutableStateOf<String?>(null) }
+    var more by remember { mutableStateOf(false) }
     var cookieDialog by remember { mutableStateOf(false) }
     var dav by remember { mutableStateOf(Triple(s.webdavUrl, s.webdavUser, s.webdavPass)) }
     var davFolder by remember { mutableStateOf(s.webdavFolder) }
@@ -98,7 +97,7 @@ fun CloudSyncScreen(nav: NavController) {
         topBar = {
             TopAppBar(
                 navigationIcon = { IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") } },
-                title = { Text("云同步") }
+                title = { Text("自动存网盘") }
             )
         }
     ) { padding ->
@@ -110,14 +109,43 @@ fun CloudSyncScreen(nav: NavController) {
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            val loggedIn = QuarkProvider.looksLoggedIn(s.quarkCookie)
             Text(
-                "扫描后先保存在手机本地；开启后，每份文档会自动导出为 PDF，在连上 WiFi 时后台上传到 “根文件夹/分类/文档名.pdf”，修改后会自动更新云端文件。",
+                if (s.anyReady) "已开启：扫完先存手机，连上 WiFi 自动传到网盘" else "登录一次夸克，以后扫完自动存一份到网盘",
+                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold
+            )
+            if (!loggedIn) {
+                Button(onClick = { nav.navigate(Routes.QUARK_LOGIN) }, modifier = Modifier.fillMaxWidth().height(56.dp)) {
+                    Text("登录夸克网盘", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                }
+            } else {
+                SwitchRow("自动传到夸克", "已登录 ${s.quarkNick}", s.enabled && s.quarkEnabled) { v ->
+                    change { it.copy(quarkEnabled = v, enabled = v || (it.enabled && it.webdavEnabled)) }
+                }
+            }
+            SwitchRow("只在 WiFi 下传", "关掉后也会用手机流量", s.wifiOnly) { v -> change { it.copy(wifiOnly = v) } }
+            if (s.lastRunAt > 0) Text(
+                "上次：" + SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(s.lastRunAt)) + "  " + s.lastMessage,
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.outline
+            )
+            if (s.anyReady) OutlinedButton(
+                enabled = !running,
+                onClick = {
+                    CloudSync.schedule(ctx, 0)
+                    ctx.toast(if (s.wifiOnly) "连上 WiFi 就开始传" else "开始传了")
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text(if (running) "正在传…" else "现在就传") }
+            if (running) LinearProgressIndicator(Modifier.fillMaxWidth())
+            Text(
+                "夸克没有公开的上传接口，这里走的是夸克网页版，夸克改版后可能会失效。登录信息只存在这台手机上。",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline
             )
-            SwitchRow("自动云同步", "总开关", s.enabled) { v -> change { it.copy(enabled = v) } }
-            SwitchRow("仅 WiFi 上传", "关闭后使用流量也会上传", s.wifiOnly) { v -> change { it.copy(wifiOnly = v) } }
-            SwitchRow("按分类建子文件夹", "如 全能纯净扫/合同/xxx.pdf", s.groupByCategory) { v -> change { it.copy(groupByCategory = v) } }
-            Text("上传 PDF 清晰度", style = MaterialTheme.typography.labelLarge)
+
+            TextButton(onClick = { more = !more }) { Text(if (more) "收起" else "其他网盘和更多设置") }
+            if (more) {
+            SwitchRow("按分类放进不同文件夹", "如 全能纯净扫/合同/某某.pdf", s.groupByCategory) { v -> change { it.copy(groupByCategory = v) } }
+            Text("传上去的清晰度", style = MaterialTheme.typography.labelLarge)
             PdfQuality.entries.forEach { q ->
                 Row(
                     Modifier
@@ -129,26 +157,11 @@ fun CloudSyncScreen(nav: NavController) {
                     Text(q.label)
                 }
             }
-
             // ---------------- 夸克网盘 ----------------
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("夸克网盘", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                        Switch(checked = s.quarkEnabled, onCheckedChange = { v -> change { it.copy(quarkEnabled = v) } })
-                    }
-                    Text(
-                        "⚠ 夸克未开放官方上传接口，这里使用夸克网页版接口，夸克升级后可能失效；登录信息只保存在本机。",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error
-                    )
-                    Text(
-                        if (QuarkProvider.looksLoggedIn(s.quarkCookie)) "状态：已登录 ${s.quarkNick}" else "状态：未登录",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { nav.navigate(Routes.QUARK_LOGIN) }) { Text("网页登录夸克") }
-                        OutlinedButton(onClick = { cookieDialog = true }) { Text("粘贴 Cookie") }
-                    }
+                    Text("夸克网盘", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    OutlinedButton(onClick = { cookieDialog = true }) { Text("粘贴 Cookie 登录") }
                     OutlinedTextField(
                         value = quarkFolder, onValueChange = { quarkFolder = it }, singleLine = true,
                         label = { Text("夸克网盘中的根文件夹") }, modifier = Modifier.fillMaxWidth()
@@ -188,8 +201,8 @@ fun CloudSyncScreen(nav: NavController) {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("WebDAV", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                        Switch(checked = s.webdavEnabled, onCheckedChange = { v -> saveDav(); change { it.copy(webdavEnabled = v) } })
+                        Text("坚果云 / NAS（WebDAV）", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        Switch(checked = s.webdavEnabled, onCheckedChange = { v -> saveDav(); change { it.copy(webdavEnabled = v, enabled = v || (it.enabled && it.quarkEnabled)) } })
                     }
                     Text(
                         "坚果云：https://dav.jianguoyun.com/dav/（密码用“第三方应用密码”）\n群晖 / NAS / Nextcloud：填 WebDAV 地址\nAlist：http://IP:5244/dav/（可把夸克网盘挂载到 Alist 后用这种方式上传，最稳定）",
@@ -234,30 +247,7 @@ fun CloudSyncScreen(nav: NavController) {
                 }
             }
 
-            HorizontalDivider()
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(if (running) "正在上传…" else "同步状态", style = MaterialTheme.typography.titleSmall)
-                    if (s.lastRunAt > 0) {
-                        Text(
-                            SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(s.lastRunAt)) + "  " + s.lastMessage,
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline
-                        )
-                    }
-                    if (!s.anyReady) {
-                        Text("请打开总开关，并至少配置好一个云端", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                    }
-                }
-                Button(
-                    enabled = s.anyReady && !running,
-                    onClick = {
-                        saveDav()
-                        CloudSync.schedule(ctx, 0)
-                        ctx.toast(if (s.wifiOnly) "已加入上传队列（连接 WiFi 时开始）" else "已开始同步")
-                    }
-                ) { Text("立即同步") }
             }
-            if (running) LinearProgressIndicator(Modifier.fillMaxWidth())
             Spacer(Modifier.height(24.dp))
         }
     }
@@ -281,7 +271,7 @@ fun CloudSyncScreen(nav: NavController) {
                 TextButton(onClick = {
                     val c = text.trim().removePrefix("Cookie:").trim()
                     if (QuarkProvider.looksLoggedIn(c)) {
-                        change { it.copy(quarkCookie = c, quarkEnabled = true) }
+                        change { it.copy(quarkCookie = c, quarkEnabled = true, enabled = true) }
                         ctx.toast("已保存，请点“保存并测试”确认")
                         cookieDialog = false
                     } else ctx.toast("Cookie 中没有找到登录信息（__pus / __puus）")
@@ -329,12 +319,12 @@ fun QuarkLoginScreen(nav: NavController) {
         val c = readCookie()
         if (QuarkProvider.looksLoggedIn(c)) {
             CookieManager.getInstance().flush()
-            cs.update { it.copy(quarkCookie = c, quarkEnabled = true) }
+            cs.update { it.copy(quarkCookie = c, quarkEnabled = true, enabled = true) }
             CloudSync.schedule(ctx, 10)
-            ctx.toast("夸克登录成功，已开启夸克上传")
+            ctx.toast("登录好了，以后连上 WiFi 自动传")
             nav.popBackStack()
         } else {
-            ctx.toast("还没有检测到登录，请先完成登录")
+            ctx.toast("还没登录成功，请先登录")
         }
     }
 
@@ -362,6 +352,8 @@ fun QuarkLoginScreen(nav: NavController) {
         }
     }
     DisposableEffect(Unit) { onDispose { webView.destroy() } }
+    // 登录成功就自动返回，不用再点“完成”
+    LaunchedEffect(detected) { if (detected) finish() }
 
     Scaffold(
         topBar = {
@@ -374,14 +366,14 @@ fun QuarkLoginScreen(nav: NavController) {
                         webView.settings.userAgentString = if (desktop) DESKTOP_UA else null
                         webView.reload()
                     }) { Text(if (desktop) "手机版" else "电脑版") }
-                    Button(onClick = { finish() }, modifier = Modifier.padding(end = 8.dp)) { Text(if (detected) "完成 ✓" else "完成") }
+                    Button(onClick = { finish() }, modifier = Modifier.padding(end = 8.dp)) { Text("登好了") }
                 }
             )
         }
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             Text(
-                if (detected) "已检测到登录，点右上角“完成”" else "请在下方页面登录夸克（手机号验证码登录；页面打不开登录框时切换“电脑版”）",
+                if (detected) "登录好了" else "用手机号登录夸克，登好会自动返回。看不到登录框就点“电脑版”",
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
             )

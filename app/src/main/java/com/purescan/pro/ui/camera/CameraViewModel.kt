@@ -64,6 +64,9 @@ class CameraViewModel(app: Application, state: SavedStateHandle) : AndroidViewMo
 
     fun deletePage(id: Long) = repo.enqueue { repo.deletePages(listOf(id)) }
 
+    fun splitPage(id: Long) = repo.enqueue { repo.splitPage(id) }
+    fun joinPages(id: Long) = repo.enqueue { repo.joinPages(id) }
+
     fun newRawFile(): File = if (single) repo.store.newMergeFile() else repo.store.newPageFile("raw")
 
     /**

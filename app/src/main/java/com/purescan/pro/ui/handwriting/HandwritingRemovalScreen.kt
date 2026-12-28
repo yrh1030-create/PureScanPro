@@ -9,29 +9,22 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Redo
-import androidx.compose.material.icons.automirrored.filled.Undo
-import androidx.compose.material.icons.filled.Compare
-import androidx.compose.material.icons.filled.Save
+import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -42,6 +35,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -73,12 +67,11 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * 去手写精修页：自动去除 + 双指缩放画布 + 橡皮擦补擦 / 还原笔恢复 + 撤销重做 + 按住对比原图。
+ * 去手写精修页：自动去除 + 双指缩放画布 + 橡皮擦补擦 / 还原笔恢复 + 撤销重做。
  */
 @Composable
 fun HandwritingRemovalScreen(nav: NavController, vm: HandwritingViewModel = viewModel()) {
     val ctx = LocalContext.current
-    val original by vm.originalImage.collectAsStateWithLifecycle()
     val working by vm.workingImage.collectAsStateWithLifecycle()
     val version by vm.version.collectAsStateWithLifecycle()
     val processing by vm.processing.collectAsStateWithLifecycle()
@@ -91,8 +84,7 @@ fun HandwritingRemovalScreen(nav: NavController, vm: HandwritingViewModel = view
     val canUndo by vm.canUndo.collectAsStateWithLifecycle()
     val canRedo by vm.canRedo.collectAsStateWithLifecycle()
 
-    var showOriginal by remember { mutableStateOf(false) }
-    var saveMenu by remember { mutableStateOf(false) }
+    var tune by remember { mutableStateOf(false) }
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     val density = LocalDensity.current
@@ -103,42 +95,10 @@ fun HandwritingRemovalScreen(nav: NavController, vm: HandwritingViewModel = view
         topBar = {
             TopAppBar(
                 navigationIcon = { IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") } },
-                title = { Text("一键去手写") },
+                title = { Text("去手写") },
                 actions = {
-                    IconButton(onClick = { vm.undo() }, enabled = canUndo) { Icon(Icons.AutoMirrored.Filled.Undo, "撤销") }
-                    IconButton(onClick = { vm.redo() }, enabled = canRedo) { Icon(Icons.AutoMirrored.Filled.Redo, "重做") }
-                    // 按住对比原图
-                    Box(
-                        Modifier
-                            .padding(horizontal = 4.dp)
-                            .pointerInput(Unit) {
-                                detectTapGestures(onPress = {
-                                    showOriginal = true
-                                    tryAwaitRelease()
-                                    showOriginal = false
-                                })
-                            }
-                            .padding(10.dp)
-                    ) { Icon(Icons.Default.Compare, "按住对比原图") }
-                    Box {
-                        IconButton(onClick = { saveMenu = true }, enabled = !processing && working != null) { Icon(Icons.Default.Save, "保存") }
-                        DropdownMenu(expanded = saveMenu, onDismissRequest = { saveMenu = false }) {
-                            DropdownMenuItem(text = { Text("覆盖当前页") }, onClick = {
-                                saveMenu = false
-                                vm.save(false) { ctx.toast("已保存"); nav.popBackStack() }
-                            })
-                            DropdownMenuItem(text = { Text("另存为「空白表格」新文档") }, onClick = {
-                                saveMenu = false
-                                vm.save(true) { id ->
-                                    ctx.toast("已另存为空白表格")
-                                    if (id != null) {
-                                        nav.popBackStack()
-                                        nav.navigate(Routes.done(id))
-                                    }
-                                }
-                            })
-                        }
-                    }
+                    TextButton(onClick = { vm.undo() }, enabled = canUndo) { Text("撤销") }
+                    TextButton(onClick = { vm.redo() }, enabled = canRedo) { Text("恢复") }
                 }
             )
         }
@@ -215,7 +175,7 @@ fun HandwritingRemovalScreen(nav: NavController, vm: HandwritingViewModel = view
                     ) {
                         // 读取 version 以在每次涂抹后重绘
                         if (version < 0) return@Canvas
-                        val shown = if (showOriginal) original ?: img else img
+                        val shown = img
                         val t = base + offset
                         val s = fit * scale
                         drawImage(
@@ -225,18 +185,10 @@ fun HandwritingRemovalScreen(nav: NavController, vm: HandwritingViewModel = view
                         )
                     }
                 }
-                if (showOriginal) {
-                    Surface(
-                        color = Color.Black.copy(alpha = 0.6f), shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .padding(8.dp)
-                    ) { Text("原图", color = Color.White, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
-                }
                 if (processing) {
                     Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                         CircularProgressIndicator()
-                        Text("正在智能去除笔迹…", color = Color.White, modifier = Modifier.padding(top = 8.dp))
+                        Text("正在擦掉手写的字…", color = Color.White, modifier = Modifier.padding(top = 8.dp))
                     }
                 }
             }
@@ -249,19 +201,31 @@ fun HandwritingRemovalScreen(nav: NavController, vm: HandwritingViewModel = view
                         .navigationBarsPadding()
                         .padding(horizontal = 12.dp, vertical = 8.dp)
                 ) {
+                    Text(
+                        if (tool == HandwritingViewModel.Tool.PAN) "两指放大，拖动看细节" else "手指在图上涂：没擦干净的再擦一下，擦多了的涂回来",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.outline
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        HandwritingViewModel.Tool.entries.forEach { t ->
+                            FilterChip(selected = tool == t, onClick = { vm.tool.value = t }, label = { Text(t.label) })
+                        }
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick = { tune = !tune }) { Text(if (tune) "收起" else "效果不好？") }
+                    }
+                    if (tune) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         HandwritingViewModel.Mode.entries.forEach { m ->
-                            FilterChip(selected = mode == m, onClick = { vm.mode.value = m }, label = { Text(m.label) })
+                            FilterChip(selected = mode == m, onClick = { if (!processing && mode != m) { vm.mode.value = m; vm.run() } }, label = { Text(m.label) })
                         }
                         Spacer(Modifier.weight(1f))
                         OutlinedButton(onClick = { vm.run() }, enabled = !processing) { Text("重新处理") }
                     }
                     if (mode == HandwritingViewModel.Mode.COLOR) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            OptBox("蓝/蓝黑", opts.blue) { vm.colorOpts.value = opts.copy(blue = it) }
-                            OptBox("红笔/印章", opts.red) { vm.colorOpts.value = opts.copy(red = it) }
-                            OptBox("铅笔", opts.pencil) { vm.colorOpts.value = opts.copy(pencil = it) }
-                            OptBox("其他彩笔", opts.otherColors) { vm.colorOpts.value = opts.copy(otherColors = it) }
+                            OptBox("蓝/蓝黑", opts.blue) { if (!processing) { vm.colorOpts.value = opts.copy(blue = it); vm.run() } }
+                            OptBox("红笔/印章", opts.red) { if (!processing) { vm.colorOpts.value = opts.copy(red = it); vm.run() } }
+                            OptBox("铅笔", opts.pencil) { if (!processing) { vm.colorOpts.value = opts.copy(pencil = it); vm.run() } }
+                            OptBox("其他彩笔", opts.otherColors) { if (!processing) { vm.colorOpts.value = opts.copy(otherColors = it); vm.run() } }
                         }
                     } else {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -281,11 +245,6 @@ fun HandwritingRemovalScreen(nav: NavController, vm: HandwritingViewModel = view
                             )
                         }
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        HandwritingViewModel.Tool.entries.forEach { t ->
-                            FilterChip(selected = tool == t, onClick = { vm.tool.value = t }, label = { Text(t.label) })
-                        }
-                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("画笔粗细", style = MaterialTheme.typography.labelMedium)
                         Slider(
@@ -296,10 +255,25 @@ fun HandwritingRemovalScreen(nav: NavController, vm: HandwritingViewModel = view
                         )
                         Text("${brushDp.roundToInt()}", style = MaterialTheme.typography.labelMedium, modifier = Modifier.width(28.dp))
                     }
-                    Text(
-                        "提示：双指缩放 / 平移画布；橡皮擦补擦残留笔迹，还原笔恢复被误删的表格线或印刷字。",
-                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline
-                    )
+                    }
+                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        val ok = !processing && working != null
+                        OutlinedButton(
+                            enabled = ok, modifier = Modifier.weight(1f).height(52.dp),
+                            onClick = {
+                                vm.save(true) { id ->
+                                    if (id != null) {
+                                        nav.popBackStack()
+                                        nav.navigate(Routes.done(id))
+                                    }
+                                }
+                            }
+                        ) { Text("另存一份空白表") }
+                        Button(
+                            enabled = ok, modifier = Modifier.weight(1f).height(52.dp),
+                            onClick = { vm.save(false) { ctx.toast("已保存"); nav.popBackStack() } }
+                        ) { Text("保存") }
+                    }
                 }
             }
         }

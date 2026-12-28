@@ -56,19 +56,17 @@ import com.purescan.pro.ui.theme.StampRed
 
 class Tool(val label: String, val icon: ImageVector, val color: Color, val desc: String, val onClick: () -> Unit)
 
-/** 全部工具；首页放前 7 个 + “全部” */
+/** 全部功能；首页放前 3 个 + “更多功能” */
 class Tools(
-    scan: () -> Unit, images: () -> Unit, files: () -> Unit, receipts: () -> Unit,
-    card: () -> Unit, handwriting: () -> Unit, text: () -> Unit,
+    images: () -> Unit, files: () -> Unit, card: () -> Unit, receipts: () -> Unit, handwriting: () -> Unit, text: () -> Unit,
 ) {
     val all = listOf(
-        Tool("智能扫描", Icons.Default.DocumentScanner, Brand, "弯的、折的、鼓起来的都能拉平", scan),
-        Tool("导入图片", Icons.Default.Image, AccentBlue, "相册里的照片变成扫描件", images),
-        Tool("导入文档", Icons.Default.FileOpen, AccentBlue, "Word、Excel、PDF、压缩包变扫描件", files),
+        Tool("相册导入", Icons.Default.Image, AccentBlue, "手机里的照片变成扫描件", images),
+        Tool("文件导入", Icons.Default.FileOpen, AccentBlue, "Word、Excel、PDF 变成扫描件", files),
+        Tool("扫证件", Icons.Default.Badge, Brand, "身份证正反面拼到一张 A4", card),
         Tool("票据拼页", Icons.Default.Receipt, StampRed, "2 张或 4 张发票拼到一张 A4", receipts),
-        Tool("扫描证件", Icons.Default.Badge, Brand, "正反面按原大拼到一张 A4", card),
         Tool("去手写", Icons.Default.AutoFixHigh, AccentBlue, "擦掉填写的字，还原空白表", handwriting),
-        Tool("提取文字", Icons.Default.TextFields, Brand, "把图片里的字变成可复制的文字", text),
+        Tool("提取文字", Icons.Default.TextFields, Brand, "把纸上的字复制出来", text),
     )
 }
 
@@ -83,7 +81,7 @@ fun BrandMark(size: Int = 34) {
     ) { Icon(Icons.Default.DocumentScanner, null, Modifier.size((size * 0.66f).dp), tint = Brand) }
 }
 
-/** 首页：搜索、常用功能、最近文档 */
+/** 首页：搜索、四个常用功能、最近文档；拍照在底部大按钮 */
 @Composable
 fun HomeTab(
     docs: List<DocumentWithInfo>,
@@ -143,7 +141,7 @@ fun HomeTab(
                         Spacer(Modifier.width(10.dp))
                         Text("搜文件名，也能搜里面的字", color = MaterialTheme.colorScheme.outline)
                     }
-                    val shown = tools.all + Tool("全部", Icons.Default.Apps, Brand, "", onAllTools)
+                    val shown = tools.all.take(3) + Tool("更多功能", Icons.Default.Apps, Brand, "", onAllTools)
                     shown.chunked(4).forEach { row ->
                         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
                             row.forEach { t -> ToolCell(t, Modifier.weight(1f)) }
@@ -175,7 +173,7 @@ fun HomeTab(
                         .padding(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("全部文档", color = MaterialTheme.colorScheme.outline)
+                    Text("查看全部", color = MaterialTheme.colorScheme.outline)
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.outline)
                 }
             }
@@ -183,7 +181,7 @@ fun HomeTab(
         if (docs.isEmpty()) {
             item(key = "empty") {
                 Text(
-                    "还没有文档\n点下面的相机按钮开始扫描",
+                    "还没有文档\n点下面绿色的“拍照扫描”开始",
                     color = MaterialTheme.colorScheme.outline, textAlign = TextAlign.Center,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -193,8 +191,8 @@ fun HomeTab(
         }
         itemsIndexed(docs, key = { _, d -> d.doc.id }) { i, d ->
             Column {
-                DocRow(d, d.doc.id in organizing, d.doc.id in selected, selected.isNotEmpty(), showQuick = i == 0 && selected.isEmpty(), actions = actions)
-                if (i == 0 && docs.size > 1) HorizontalDivider(Modifier.padding(horizontal = 18.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                DocRow(d, d.doc.id in organizing, d.doc.id in selected, selected.isNotEmpty(), actions)
+                if (i < docs.size - 1) HorizontalDivider(Modifier.padding(horizontal = 18.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
             }
         }
         item(key = "space") { Spacer(Modifier.height(36.dp)) }
@@ -216,9 +214,9 @@ private fun ToolCell(t: Tool, modifier: Modifier) {
     }
 }
 
-/** 工具箱 */
+/** 更多：其余功能、网盘、设置都在这一页，不再分两处找 */
 @Composable
-fun ToolsTab(tools: Tools, modifier: Modifier = Modifier) {
+fun MoreTab(tools: Tools, cloud: CloudSettings.State, onCloud: () -> Unit, onSettings: () -> Unit, modifier: Modifier = Modifier) {
     Column(
         modifier
             .fillMaxSize()
@@ -226,35 +224,19 @@ fun ToolsTab(tools: Tools, modifier: Modifier = Modifier) {
             .statusBarsPadding()
             .verticalScroll(rememberScrollState())
     ) {
-        Text("工具箱", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(18.dp))
+        Text("更多功能", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(18.dp))
         tools.all.forEach { t -> BigRow(t.icon, t.color, t.label, t.desc, t.onClick) }
-        Spacer(Modifier.height(36.dp))
-    }
-}
-
-/** 我的 */
-@Composable
-fun MineTab(cloud: CloudSettings.State, onCloud: () -> Unit, onSettings: () -> Unit, modifier: Modifier = Modifier) {
-    Column(
-        modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface)
-            .statusBarsPadding()
-            .verticalScroll(rememberScrollState())
-    ) {
-        Text("我的", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(18.dp))
+        HorizontalDivider(Modifier.padding(horizontal = 18.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
         BigRow(
-            Icons.Default.CloudSync, AccentBlue, "自动传网盘",
-            when {
-                cloud.anyReady -> "已开启，连上 WiFi 自动上传。" + cloud.lastMessage
-                else -> "未开启。登录一次夸克或填好 WebDAV，以后自动上传"
-            }, onCloud
+            Icons.Default.CloudSync, AccentBlue, "自动存网盘",
+            if (cloud.anyReady) "已开启，连上 WiFi 自动上传" else "还没开，登录一次夸克就行", onCloud
         )
-        BigRow(Icons.Default.Settings, Brand, "设置", "自动拍、默认滤镜、导入效果", onSettings)
+        BigRow(Icons.Default.Settings, Brand, "设置", "扫出来的效果、自动拍", onSettings)
         Text(
-            "扫描、识别、转换都在手机上完成，没有广告。只有开启网盘后才会上传到你自己的网盘。",
+            "扫描和认字都在手机里完成，没有广告。只有开了网盘，才会传到你自己的网盘。",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(18.dp)
         )
+        Spacer(Modifier.height(36.dp))
     }
 }
 

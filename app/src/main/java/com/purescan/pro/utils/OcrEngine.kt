@@ -45,6 +45,8 @@ class OcrEngine(private val asset: (String) -> ByteArray) {
     class Result(val lines: List<Line>, val turn: Int)
 
     private var det: OrtSession? = null
+    /** 找字的模型分页时也要用，单独一把锁，不必等正在识别的那一页认完 */
+    private val detLock = Any()
     private var rec: OrtSession? = null
     private val cores = Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
     private val dict: List<String> by lazy { String(asset("ocr_dict.txt"), Charsets.UTF_8).split('\n') }
@@ -57,9 +59,11 @@ class OcrEngine(private val asset: (String) -> ByteArray) {
     /** 释放模型占用的内存，下次用到会重新加载 */
     @Synchronized
     fun release() {
-        runCatching { det?.close() }
+        synchronized(detLock) {
+            runCatching { det?.close() }
+            det = null
+        }
         runCatching { rec?.close() }
-        det = null
         rec = null
     }
 
@@ -156,8 +160,10 @@ class OcrEngine(private val asset: (String) -> ByteArray) {
     // 找字
     // ------------------------------------------------------------------
 
-    private fun detect(img: PageFlattener.Image): List<Box> {
-        val limit = 1280f
+    /** 只找文字行的位置，不识别 */
+    fun findLines(img: PageFlattener.Image, side: Float): List<Box> = detect(img, side)
+
+    private fun detect(img: PageFlattener.Image, limit: Float = 1280f): List<Box> {
         val k = min(1f, limit / max(img.w, img.h))
         val w = max(32, (img.w * k / 32).roundToInt() * 32)
         val h = max(32, (img.h * k / 32).roundToInt() * 32)
@@ -172,11 +178,13 @@ class OcrEngine(private val asset: (String) -> ByteArray) {
             x[w * h + i] = (PixelOps.green(c) / 255f - mean[1]) / std[1]
             x[2 * w * h + i] = (PixelOps.red(c) / 255f - mean[2]) / std[2]
         }
-        val s = det ?: open("ocr_det.onnx", cores).also { det = it }
         val env = OrtEnvironment.getEnvironment()
         val map = FloatArray(w * h)
-        OnnxTensor.createTensor(env, FloatBuffer.wrap(x), longArrayOf(1, 3, h.toLong(), w.toLong())).use { t ->
-            s.run(mapOf(s.inputNames.first() to t)).use { r -> (r[0] as OnnxTensor).floatBuffer.get(map) }
+        synchronized(detLock) {
+            val s = det ?: open("ocr_det.onnx", cores).also { det = it }
+            OnnxTensor.createTensor(env, FloatBuffer.wrap(x), longArrayOf(1, 3, h.toLong(), w.toLong())).use { t ->
+                s.run(mapOf(s.inputNames.first() to t)).use { r -> (r[0] as OnnxTensor).floatBuffer.get(map) }
+            }
         }
         val mask = BooleanArray(w * h) { map[it] > 0.2f }
         val labels = IntArray(w * h)

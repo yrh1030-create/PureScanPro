@@ -108,8 +108,8 @@ data class CloudSyncEntity(
 )
 
 enum class SortMode(val label: String) {
-    UPDATED("最近修改时间"),
-    CREATED("创建时间"),
-    NAME("名称 A-Z"),
-    PAGES("页数多少"),
+    UPDATED("最近改过"),
+    CREATED("扫描时间"),
+    NAME("名字"),
+    PAGES("页数"),
 }

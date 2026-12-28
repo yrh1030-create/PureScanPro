@@ -128,4 +128,21 @@ class CleanAndOcrTest {
             assertEquals("转了 $shot 度", 360 - shot, OcrAndOfficeExportUtils.recognize(t).turn)
         }
     }
+
+    /** 照片里印刷字常常发灰，去手写时不能当成铅笔擦掉；蓝笔要擦干净 */
+    @Test
+    fun removingPenKeepsGreyPrint() {
+        val b = android.graphics.Bitmap.createBitmap(800, 600, android.graphics.Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(b).apply { drawColor(android.graphics.Color.WHITE) }
+        val p = android.graphics.Paint()
+        p.color = android.graphics.Color.rgb(135, 135, 135)
+        for (y in 50 until 300 step 40) for (x in 50 until 740 step 24) c.drawRect(x.toFloat(), y.toFloat(), x + 14f, y + 3f, p)
+        p.color = android.graphics.Color.rgb(40, 70, 190)
+        for (x in 60 until 700 step 60) c.drawRect(x.toFloat(), 400f, x + 40f, 405f, p)
+        fun count(m: android.graphics.Bitmap, from: Int, to: Int) =
+            (from until to).sumOf { y -> (0 until m.width).count { x -> android.graphics.Color.green(m.getPixel(x, y)) < 200 } }
+        val out = com.purescan.pro.utils.HandwritingRemovalUtils.removeColoredInk(b, com.purescan.pro.utils.HandwritingRemovalUtils.ColorOptions()).cleaned
+        org.junit.Assert.assertTrue("印刷字要留着", count(out, 0, 350) > count(b, 0, 350) * 0.95)
+        org.junit.Assert.assertEquals("蓝笔要擦掉", 0, count(out, 350, 600))
+    }
 }

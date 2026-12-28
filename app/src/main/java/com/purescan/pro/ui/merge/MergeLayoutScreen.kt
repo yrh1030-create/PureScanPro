@@ -7,7 +7,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -25,10 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -42,11 +38,15 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -115,11 +115,20 @@ fun MergeLayoutScreen(nav: NavController, vm: MergeViewModel = viewModel()) {
         openCamera(next)
     }
 
+    // 扫证件：进来直接开相机拍第一面，不用先找按钮
+    var started by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!started && vm.mode.isCard && slots.all { it == null } && cameraResult == null) {
+            started = true
+            openCamera(0)
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
                 navigationIcon = { IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") } },
-                title = { Text(if (vm.mode.isCard) "证件合拼" else "财务拼页") },
+                title = { Text(if (vm.mode.isCard) "扫证件" else "票据拼页") },
             )
         },
         bottomBar = {
@@ -132,8 +141,8 @@ fun MergeLayoutScreen(nav: NavController, vm: MergeViewModel = viewModel()) {
                 Button(
                     onClick = { vm.save { id -> nav.popBackStack(); nav.navigate(Routes.done(id)) } },
                     enabled = slots.any { it != null } && !busy,
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text("生成 A4 并保存") }
+                    modifier = Modifier.fillMaxWidth().height(56.dp)
+                ) { Text("拼好了，生成一张 A4", style = MaterialTheme.typography.titleMedium) }
             }
         }
     ) { padding ->
@@ -144,13 +153,10 @@ fun MergeLayoutScreen(nav: NavController, vm: MergeViewModel = viewModel()) {
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
         ) {
-            Text(vm.mode.label, style = MaterialTheme.typography.titleSmall)
-            if (vm.mode.card != null && vm.mode.card.aspect > 0f) {
-                Text(
-                    "按真实尺寸 ${vm.mode.card.widthMm}mm × ${vm.mode.card.heightMm}mm 1:1 排版到 A4，打印即为原大",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline
-                )
-            }
+            Text(
+                if (vm.mode.isCard) "${vm.mode.label}：打印出来和原件一样大" else "${vm.mode.label}：把每张票据拍进来或从相册选",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.outline
+            )
             Spacer(Modifier.height(10.dp))
             // A4 预览
             Box(
@@ -190,27 +196,26 @@ fun MergeLayoutScreen(nav: NavController, vm: MergeViewModel = viewModel()) {
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Text(vm.mode.slotLabel(i), style = MaterialTheme.typography.titleSmall)
-                            Text(if (path == null) "未添加" else "已添加，可重拍", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+                            Text(if (path == null) "还没有" else "已放好", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
                         }
-                        IconButton(onClick = { openCamera(i) }) { Icon(Icons.Default.CameraAlt, "拍摄") }
-                        IconButton(onClick = { vm.pendingSlot = i; gallery.launch("image/*") }) { Icon(Icons.Default.PhotoLibrary, "相册") }
-                        if (i > 0) IconButton(onClick = { vm.swap(i, i - 1) }) { Icon(Icons.Default.ChevronLeft, "前移") }
-                        if (path != null) IconButton(onClick = { vm.clearSlot(i) }) { Icon(Icons.Default.Close, "清除") }
+                        TextButton(onClick = { openCamera(i) }) { Text(if (path == null) "拍照" else "重拍") }
+                        TextButton(onClick = { vm.pendingSlot = i; gallery.launch("image/*") }) { Text("相册") }
+                        if (path != null) IconButton(onClick = { vm.clearSlot(i) }) { Icon(Icons.Default.Close, "去掉") }
                     }
                 }
             }
             if (slots.size == 2) {
                 OutlinedButton(onClick = { vm.swap(0, 1) }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
                     Icon(Icons.Default.SwapVert, null)
-                    Text(" 一键互换上下位置")
+                    Text(" 上下换个位置")
                 }
             }
             Spacer(Modifier.height(12.dp))
             // 防盗水印
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("防盗水印")
-                    Text("半透明斜向平铺，防止证件被挪作他用", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
+                    Text("加水印")
+                    Text("防止证件被别人拿去用", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
                 }
                 Switch(checked = wmOn, onCheckedChange = { vm.watermarkOn.value = it })
             }

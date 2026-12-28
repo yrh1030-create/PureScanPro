@@ -6,31 +6,26 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.Handyman
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.IosShare
 import androidx.compose.material.icons.filled.MergeType
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Send
+import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -48,11 +43,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -60,11 +55,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import com.purescan.pro.appContainer
 import com.purescan.pro.data.DocumentWithInfo
-import com.purescan.pro.scanner.rememberDocumentScanLauncher
 import com.purescan.pro.ui.Routes
 import com.purescan.pro.ui.components.BusyDialog
 import com.purescan.pro.ui.components.ChoiceDialog
 import com.purescan.pro.ui.components.ConfirmDialog
+import com.purescan.pro.ui.components.MenuSheet
 import com.purescan.pro.ui.components.TextInputDialog
 import com.purescan.pro.ui.components.findActivity
 import com.purescan.pro.ui.components.toast
@@ -105,6 +100,7 @@ fun MainScreen(nav: NavController, vm: HomeViewModel = viewModel()) {
     var selected by remember { mutableStateOf(setOf<Long>()) }
     var renameTarget by remember { mutableStateOf<DocumentWithInfo?>(null) }
     var categoryTarget by remember { mutableStateOf<DocumentWithInfo?>(null) }
+    var menuFor by remember { mutableStateOf<DocumentWithInfo?>(null) }
     var deleteIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var mergeAsk by remember { mutableStateOf(false) }
     var receiptDialog by remember { mutableStateOf(false) }
@@ -135,10 +131,7 @@ fun MainScreen(nav: NavController, vm: HomeViewModel = viewModel()) {
         onDispose { if (before != null) ctl.isAppearanceLightStatusBars = before }
     }
 
-    val scan = rememberDocumentScanLauncher(
-        onResult = { uris -> vm.createFromScan(uris, finished) },
-        onFallback = { nav.navigate(Routes.camera()) }
-    )
+    fun scan() = nav.navigate(Routes.camera())
     val images = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         if (uris.isNotEmpty()) vm.importGallery(uris, finished)
     }
@@ -167,7 +160,6 @@ fun MainScreen(nav: NavController, vm: HomeViewModel = viewModel()) {
     }
 
     val tools = Tools(
-        scan = { scan(0) },
         images = { images.launch("image/*") },
         files = { files.launch(IMPORT_MIME_TYPES) },
         receipts = { receiptDialog = true },
@@ -179,12 +171,7 @@ fun MainScreen(nav: NavController, vm: HomeViewModel = viewModel()) {
         open = { nav.navigate(Routes.detail(it.doc.id)) },
         toggle = { d -> selected = if (d.doc.id in selected) selected - d.doc.id else selected + d.doc.id },
         wechat = { share.pdf(listOf(it.doc.id), SendTo.WECHAT) },
-        word = { share.word(it.doc.id, SendTo.OTHER) },
-        shareOther = { share.pdf(listOf(it.doc.id), SendTo.OTHER) },
-        rename = { renameTarget = it },
-        category = { categoryTarget = it },
-        pin = { vm.togglePin(it) },
-        delete = { deleteIds = setOf(it.doc.id) },
+        menu = { menuFor = it },
     )
     fun switchTo(i: Int) {
         tab = i
@@ -203,7 +190,7 @@ fun MainScreen(nav: NavController, vm: HomeViewModel = viewModel()) {
                 onMerge = { mergeAsk = true },
                 onDelete = { deleteIds = selected },
                 onCancel = { selected = emptySet() },
-            ) else MainBottomBar(tab, ::switchTo) { scan(0) }
+            ) else MainBottomBar(tab, ::switchTo, ::scan)
         }
     ) { padding ->
         // 顶部由各页自己处理，这样绿色页头能铺到状态栏后面
@@ -219,10 +206,22 @@ fun MainScreen(nav: NavController, vm: HomeViewModel = viewModel()) {
                 docs, categories, category, query, sort, grid, organizing, selected, focusSearch, actions,
                 onQuery = { vm.query.value = it }, onCategory = { vm.category.value = it },
                 onManageCategories = { manageCategories = true }, onSort = { vm.setSort(it) },
-                onToggleGrid = { vm.toggleGrid() }, onFocused = { focusSearch = false }, modifier = m
+                onToggleGrid = { vm.toggleGrid() }, onFocused = { focusSearch = false }, onBack = { switchTo(0) }, modifier = m
             )
-            2 -> ToolsTab(tools, m)
-            else -> MineTab(cloud, { nav.navigate(Routes.CLOUD) }, { nav.navigate(Routes.SETTINGS) }, m)
+            else -> MoreTab(tools, cloud, { nav.navigate(Routes.CLOUD) }, { nav.navigate(Routes.SETTINGS) }, m)
+        }
+    }
+
+    menuFor?.let { d ->
+        fun act(f: () -> Unit): () -> Unit = { menuFor = null; f() }
+        MenuSheet(d.doc.title, { menuFor = null }) {
+            DocMenu(
+                d,
+                onWeChat = act { share.pdf(listOf(d.doc.id), SendTo.WECHAT) }, onWord = act { share.word(d.doc.id, SendTo.OTHER) },
+                onShare = act { share.pdf(listOf(d.doc.id), SendTo.OTHER) }, onRename = act { renameTarget = d },
+                onCategory = act { categoryTarget = d }, onPin = act { vm.togglePin(d) },
+                onSelect = act { selected = setOf(d.doc.id) }, onDelete = act { deleteIds = setOf(d.doc.id) },
+            )
         }
     }
 
@@ -257,7 +256,7 @@ fun MainScreen(nav: NavController, vm: HomeViewModel = viewModel()) {
             onPick = { receiptDialog = false; nav.navigate(Routes.merge(it.name)) }, onDismiss = { receiptDialog = false })
     }
     if (cardDialog) {
-        ChoiceDialog("扫什么证件", listOf(MergeMode.ID_CARD, MergeMode.DRIVER, MergeMode.PASSPORT, MergeMode.CERT), null,
+        ChoiceDialog("扫哪种证件", listOf(MergeMode.ID_CARD, MergeMode.DRIVER, MergeMode.PASSPORT, MergeMode.CERT), null,
             { if (it == MergeMode.CERT) "其他证书（A4 大小）" else it.card!!.label },
             onPick = { cardDialog = false; nav.navigate(Routes.merge(it.name)) }, onDismiss = { cardDialog = false })
     }
@@ -271,7 +270,7 @@ fun MainScreen(nav: NavController, vm: HomeViewModel = viewModel()) {
     }
     if (manageCategories) {
         val custom = categories.filter { !it.isBuiltIn }.map { it.name }
-        ChoiceDialog("管理分类", listOf("＋ 新建分类") + custom.map { "删除「$it」" }, null, { it },
+        ChoiceDialog("增减分类", listOf("＋ 新建分类") + custom.map { "删除「$it」" }, null, { it },
             onPick = { p ->
                 manageCategories = false
                 if (p.startsWith("＋")) newCategory = true else custom.firstOrNull { "删除「$it」" == p }?.let { vm.deleteCategory(it) }
@@ -287,36 +286,25 @@ fun MainScreen(nav: NavController, vm: HomeViewModel = viewModel()) {
 private const val TOOL_HANDWRITING = "去手写"
 private const val TOOL_TEXT = "提取文字"
 
-/** 底部栏：中间是大相机按钮 */
+/** 底部栏：首页、拍照、更多，三样 */
 @Composable
 fun MainBottomBar(tab: Int, onTab: (Int) -> Unit, onScan: () -> Unit) {
-    Box(contentAlignment = Alignment.TopCenter) {
-        Column(Modifier.background(MaterialTheme.colorScheme.surface)) {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .height(62.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                BarItem(Icons.Default.Home, "首页", tab == 0, Modifier.weight(1f)) { onTab(0) }
-                BarItem(Icons.Default.Description, "全部文档", tab == 1, Modifier.weight(1f)) { onTab(1) }
-                Spacer(Modifier.weight(1.1f))
-                BarItem(Icons.Default.Handyman, "工具箱", tab == 2, Modifier.weight(1f)) { onTab(2) }
-                BarItem(Icons.Default.Person, "我的", tab == 3, Modifier.weight(1f)) { onTab(3) }
-            }
-        }
-        Box(
+    Column(Modifier.background(MaterialTheme.colorScheme.surface)) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        Row(
             Modifier
-                .offset(y = (-14).dp)
-                .size(70.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primary)
-                .border(4.dp, MaterialTheme.colorScheme.surface, CircleShape)
-                .clickable(onClick = onScan),
-            contentAlignment = Alignment.Center
-        ) { Icon(Icons.Default.CameraAlt, "开始扫描", Modifier.size(32.dp), tint = Color.White) }
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .height(78.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            BarItem(Icons.Default.Home, "首页", tab < 2, Modifier.weight(1f)) { onTab(0) }
+            Button(onClick = onScan, shape = RoundedCornerShape(18.dp), modifier = Modifier.weight(2f).height(58.dp)) {
+                Icon(Icons.Default.CameraAlt, null, Modifier.size(28.dp), tint = Color.White)
+                Text("  拍照扫描", color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            }
+            BarItem(Icons.Default.Apps, "更多", tab == 2, Modifier.weight(1f)) { onTab(2) }
+        }
     }
 }
 
@@ -345,7 +333,7 @@ private fun SelectionBar(count: Int, onWeChat: () -> Unit, onShare: () -> Unit, 
         ) {
             BarItem(Icons.Default.Close, "已选 $count", false, Modifier.weight(1f), onClick = onCancel)
             BarItem(Icons.Default.Send, "发微信", true, Modifier.weight(1f), WeChatGreen, onWeChat)
-            BarItem(Icons.Default.IosShare, "其他分享", true, Modifier.weight(1f), onClick = onShare)
+            BarItem(Icons.Default.IosShare, "发到别处", true, Modifier.weight(1f), onClick = onShare)
             if (count > 1) BarItem(Icons.Default.MergeType, "合并", true, Modifier.weight(1f), onClick = onMerge)
             BarItem(Icons.Default.Delete, "删除", true, Modifier.weight(1f), MaterialTheme.colorScheme.error, onDelete)
         }

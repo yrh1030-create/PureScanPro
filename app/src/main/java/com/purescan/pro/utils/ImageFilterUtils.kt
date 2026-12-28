@@ -9,11 +9,11 @@ import kotlin.math.roundToInt
 
 /** 页面滤镜类型 */
 enum class FilterType(val label: String, val desc: String) {
-    ORIGINAL("原图", "不做处理"),
-    RED_STAMP("高清去底留红章", "纯白底、去阴影、加深黑字，保留红章与签字（工程/财务推荐）"),
-    BW("黑白省墨", "纯白底纯黑字，体积最小，适合黑白打印"),
-    ENHANCE("原图增强", "保留原色，仅锐化与提亮（彩色图纸 / 现场照）"),
-    GRAY("灰度", "保留层次感的黑白效果");
+    ORIGINAL("原图", "拍的什么样就什么样"),
+    RED_STAMP("白底清晰（推荐）", "白纸黑字、去掉阴影，红章和签字都保留"),
+    BW("黑白", "只有黑和白，打印最省墨"),
+    ENHANCE("彩色照片", "保留原来的颜色，适合彩图、现场照片"),
+    GRAY("灰色", "没有颜色，保留深浅");
 
     companion object {
         fun of(name: String?): FilterType = entries.firstOrNull { it.name == name } ?: ORIGINAL

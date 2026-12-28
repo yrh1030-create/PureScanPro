@@ -19,9 +19,11 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CallMerge
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.VerticalSplit
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -39,6 +41,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.purescan.pro.data.PageEntity
+import com.purescan.pro.ui.components.IconAction
 import com.purescan.pro.ui.components.PageImage
 
 /** 刚拍的那页处理好后的样子，盖在取景画面左下角；不挡快门，不理它也可以直接拍下一页 */
@@ -81,7 +84,7 @@ fun FreshCard(page: PageEntity, number: Int, split: Boolean, onOpen: () -> Unit,
 
 /** 全屏查看已拍的页：左右滑动，不满意就重拍或删除 */
 @Composable
-fun PageReview(pages: List<PageEntity>, startId: Long, onRetake: (Long) -> Unit, onDelete: (Long) -> Unit, onClose: () -> Unit) {
+fun PageReview(pages: List<PageEntity>, startId: Long, onRetake: (Long) -> Unit, onDelete: (Long) -> Unit, onSplit: (Long) -> Unit, onJoin: (Long) -> Unit, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
     val state = rememberPagerState(initialPage = pages.indexOfFirst { it.id == startId }.coerceAtLeast(0)) { pages.size }
     val cur = pages.getOrNull(state.currentPage)
@@ -98,7 +101,6 @@ fun PageReview(pages: List<PageEntity>, startId: Long, onRetake: (Long) -> Unit,
                 "第 ${state.currentPage + 1} 页，共 ${pages.size} 页", color = Color.White,
                 style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f)
             )
-            IconButton(onClick = { cur?.let { onDelete(it.id) } }, enabled = cur != null) { Icon(Icons.Default.Delete, "删除这页", tint = Color.White) }
         }
         HorizontalPager(state, Modifier.weight(1f).fillMaxWidth(), key = { pages.getOrNull(it)?.id ?: it.toLong() }) { i ->
             val p = pages.getOrNull(i) ?: return@HorizontalPager
@@ -106,6 +108,15 @@ fun PageReview(pages: List<PageEntity>, startId: Long, onRetake: (Long) -> Unit,
                 PageImage(p.imagePath, p.rotationDegrees, Modifier.fillMaxSize(), sizePx = 1800)
                 if (p.isProcessing) CircularProgressIndicator()
             }
+        }
+        val white = Color.White
+        val pair = cur != null && (cur.splitOf != null || pages.any { it.splitOf == cur.id })
+        val free = cur != null && !cur.isProcessing
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            val m = Modifier.weight(1f)
+            if (pair) IconAction(Icons.Default.CallMerge, "合回一页", m, white, white, free) { cur?.let { onJoin(it.id) } }
+            else IconAction(Icons.Default.VerticalSplit, "分成两页", m, white, white, free) { cur?.let { onSplit(it.id) } }
+            IconAction(Icons.Default.Delete, "删这页", m, white, white, cur != null) { cur?.let { onDelete(it.id) } }
         }
         Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Button(

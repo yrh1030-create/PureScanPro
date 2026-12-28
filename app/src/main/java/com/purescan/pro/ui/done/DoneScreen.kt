@@ -33,8 +33,6 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.IosShare
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.TableChart
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -53,7 +51,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -70,12 +67,13 @@ import com.purescan.pro.appContainer
 import com.purescan.pro.data.DocumentEntity
 import com.purescan.pro.data.PageEntity
 import com.purescan.pro.ui.Routes
+import com.purescan.pro.ui.components.IconAction
 import com.purescan.pro.ui.components.PageImage
 import com.purescan.pro.ui.components.TextInputDialog
+import com.purescan.pro.ui.components.WeChatButton
 import com.purescan.pro.ui.components.toast
 import com.purescan.pro.ui.share.SendTo
 import com.purescan.pro.ui.share.rememberShareActions
-import com.purescan.pro.ui.theme.WeChatGreen
 import com.purescan.pro.utils.AutoTitle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
@@ -193,7 +191,7 @@ fun DoneContent(
             else CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp)
             Spacer(Modifier.width(10.dp))
             Text(
-                if (processed) "扫好了，共 ${pages.size} 页" else "正在自动处理 $done/${pages.size}",
+                if (processed) "扫好了，共 ${pages.size} 页" else "正在处理 $done/${pages.size}",
                 style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold
             )
         }
@@ -213,7 +211,7 @@ fun DoneContent(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                if (naming) "正在识别标题…" else doc?.title ?: "",
+                if (naming) "正在认标题…" else doc?.title ?: "",
                 style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center, modifier = Modifier.weight(1f, fill = false)
             )
@@ -246,45 +244,20 @@ fun DoneContent(
                 }
             }
         }
-        TextButton(onClick = onOpen) { Text("点开看大图，不满意可以单页重拍") }
-        Button(
-            onClick = onWeChat,
-            enabled = pages.isNotEmpty() && !waiting,
-            colors = ButtonDefaults.buttonColors(containerColor = WeChatGreen, contentColor = Color.White),
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(58.dp)
-        ) {
-            Text(if (waiting) "处理完马上发送…" else "发送到微信", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        }
-        Spacer(Modifier.height(14.dp))
+        TextButton(onClick = onOpen) { Text("点图片可以重拍、分页") }
+        WeChatButton(if (waiting) "处理完马上发送…" else "发送到微信", enabled = pages.isNotEmpty() && !waiting, onClick = onWeChat)
+        Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth()) {
-            SmallAction(Icons.Default.IosShare, "其他分享", onOther, Modifier.weight(1f))
-            SmallAction(Icons.Default.Description, "转 Word", onWord, Modifier.weight(1f))
-            SmallAction(Icons.Default.TableChart, "转 Excel", onExcel, Modifier.weight(1f))
-            SmallAction(Icons.Default.PhotoLibrary, "存相册", onAlbum, Modifier.weight(1f))
+            IconAction(Icons.Default.IosShare, "发到别处", Modifier.weight(1f), onClick = onOther)
+            IconAction(Icons.Default.Description, "转 Word", Modifier.weight(1f), onClick = onWord)
+            IconAction(Icons.Default.TableChart, "转 Excel", Modifier.weight(1f), onClick = onExcel)
+            IconAction(Icons.Default.PhotoLibrary, "存相册", Modifier.weight(1f), onClick = onAlbum)
         }
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(onClick = onHome, modifier = Modifier.weight(1f)) { Text("回首页") }
-            OutlinedButton(onClick = onAgain, modifier = Modifier.weight(1f)) { Text("继续扫下一份") }
+            OutlinedButton(onClick = onAgain, modifier = Modifier.weight(1f)) { Text("再扫一份") }
         }
         Spacer(Modifier.height(16.dp))
-    }
-}
-
-@Composable
-private fun SmallAction(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier) {
-    Column(
-        modifier
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
-        Spacer(Modifier.height(4.dp))
-        Text(label, style = MaterialTheme.typography.labelLarge)
     }
 }

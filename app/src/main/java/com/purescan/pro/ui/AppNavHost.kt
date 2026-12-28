@@ -1,6 +1,7 @@
 package com.purescan.pro.ui
 
 import androidx.compose.runtime.Composable
+import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -46,8 +47,7 @@ object Routes {
 }
 
 @Composable
-fun AppNavHost() {
-    val nav = rememberNavController()
+fun AppNavHost(nav: NavHostController = rememberNavController()) {
     NavHost(navController = nav, startDestination = Routes.HOME) {
         composable(Routes.HOME) { MainScreen(nav) }
         composable(

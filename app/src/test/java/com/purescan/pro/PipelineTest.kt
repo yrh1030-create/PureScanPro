@@ -105,6 +105,36 @@ class PipelineTest {
         File(repo.getPages(id)[0].imagePath).copyTo(File(dir, "pipeline_2.jpg"), overwrite = true)
     }
 
+    /** 自动没分开时手动分成两页，分错了能合回去；转过方向的页，左右按看到的算 */
+    @Test
+    fun splitByHandAndJoinBack() = runBlocking<Unit> {
+        val repo = ApplicationProvider.getApplicationContext<PureScanApp>().container.repository
+        val id = repo.createDocument("书")
+        suspend fun ready() = withTimeout(120_000) { while (!repo.isDocumentReady(id)) delay(100) }
+        // 横着的一张当作没分开的两页
+        val raw = repo.store.newPageFile("raw").also { File(dir, "41_spread.jpg").copyTo(it) }
+        val page = repo.addRawPage(id, raw, null, autoCrop = false, quad = com.purescan.pro.utils.Quad.FULL)
+        ready()
+        repo.splitPage(page)
+        ready()
+        var p = repo.getPages(id)
+        assertEquals(listOf(page, page), p.map { it.splitOf ?: it.id })
+        fun midX(q: String?) = com.purescan.pro.utils.Quad.decode(q)!!.points.map { it.x }.average()
+        assertTrue("左页在前", midX(p[0].cropQuad) < 0.5 && midX(p[1].cropQuad) > 0.5)
+        assertTrue(p.all { File(it.imagePath).exists() && File(it.rawPath!!).exists() } && p[0].rawPath != p[1].rawPath)
+        repo.joinPages(p[1].id)
+        ready()
+        p = repo.getPages(id)
+        assertEquals(listOf(page), p.map { it.id })
+        assertTrue("合回整张", com.purescan.pro.utils.Quad.decode(p[0].cropQuad)!!.isFull(0.02f))
+        // 倒着看的页：照片里右边那半是左页
+        repo.rotatePages(listOf(page), 180)
+        repo.splitPage(page)
+        ready()
+        p = repo.getPages(id)
+        assertTrue(midX(p[0].cropQuad) > 0.5 && p.all { it.rotationDegrees == 180 })
+    }
+
     /** 从旧版升级：老数据库里的文档和页面必须原样保留 */
     @Test
     fun upgradeKeepsOldDocuments() = runBlocking<Unit> {

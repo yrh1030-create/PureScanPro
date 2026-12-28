@@ -137,20 +137,6 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         messages.emit("已删除分类「$name」")
     }
 
-    /** ML Kit 扫描结果 -> 新文档 */
-    fun createFromScan(uris: List<Uri>, onDone: (Long) -> Unit) = viewModelScope.launch {
-        busy.value = BusyState("正在保存扫描页面…", 0f)
-        try {
-            val id = repo.createDocument(repo.defaultTitle("扫描文档"))
-            repo.addUriPages(id, uris, null, autoCrop = false) { d, t -> busy.value = BusyState("正在保存扫描页面 $d/$t", d.toFloat() / t) }
-            onDone(id)
-        } catch (e: Exception) {
-            messages.emit("保存失败：${e.message}")
-        } finally {
-            busy.value = null
-        }
-    }
-
     /** 相册批量导入（自动切边 + 增强） */
     fun importGallery(uris: List<Uri>, onDone: (Long) -> Unit) = viewModelScope.launch {
         busy.value = BusyState("正在导入图片…", 0f)

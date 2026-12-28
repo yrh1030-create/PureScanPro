@@ -10,6 +10,8 @@ import androidx.lifecycle.viewModelScope
 import com.purescan.pro.appContainer
 import com.purescan.pro.utils.BitmapUtils
 import com.purescan.pro.utils.HandwritingRemovalUtils
+import com.purescan.pro.utils.ImageFilterUtils
+import com.purescan.pro.utils.FilterType
 import com.purescan.pro.utils.HandwritingRemovalUtils.BrushTool
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -23,13 +25,15 @@ import java.util.Locale
 
 class HandwritingViewModel(app: Application, state: SavedStateHandle) : AndroidViewModel(app) {
 
-    enum class Mode(val label: String) { COLOR("去蓝红笔迹"), FULL("全笔迹清除") }
-    enum class Tool(val label: String) { PAN("移动"), ERASER("橡皮擦补擦"), RESTORE("还原笔") }
+    enum class Mode(val label: String) { COLOR("擦蓝笔、红笔"), FULL("擦全部手写") }
+    enum class Tool(val label: String) { ERASER("橡皮擦"), RESTORE("涂回来"), PAN("放大看") }
 
     private val repo = app.appContainer.repository
     val pageId: Long = state.get<Long>("pageId") ?: -1L
 
     private var original: Bitmap? = null
+    /** 去过阴影的成品，擦的是这一份 */
+    private var paper: Bitmap? = null
     private var session: HandwritingRemovalUtils.EditSession? = null
 
     val originalImage = MutableStateFlow<ImageBitmap?>(null)
@@ -57,6 +61,10 @@ class HandwritingViewModel(app: Application, state: SavedStateHandle) : AndroidV
                 return@launch
             }
             original = bmp
+            // 选了“原图 / 彩色照片”的页不改底色
+            if (FilterType.of(p.filterType) in setOf(FilterType.RED_STAMP, FilterType.BW, FilterType.GRAY)) {
+                paper = withContext(Dispatchers.Default) { ImageFilterUtils.apply(bmp, FilterType.RED_STAMP) }.takeIf { it !== bmp }
+            }
             originalImage.value = bmp.asImageBitmap()
             run()
         }
@@ -69,8 +77,8 @@ class HandwritingViewModel(app: Application, state: SavedStateHandle) : AndroidV
             processing.value = true
             try {
                 val res = withContext(Dispatchers.Default) {
-                    if (mode.value == Mode.COLOR) HandwritingRemovalUtils.removeColoredInk(src, colorOpts.value)
-                    else HandwritingRemovalUtils.removeAllHandwriting(src, sensitivity.value, colorOpts.value)
+                    if (mode.value == Mode.COLOR) HandwritingRemovalUtils.removeColoredInk(src, colorOpts.value, paper)
+                    else HandwritingRemovalUtils.removeAllHandwriting(src, sensitivity.value, colorOpts.value, paper)
                 }
                 val old = session
                 val s = HandwritingRemovalUtils.EditSession(res.restoreSource, res.cleaned)
@@ -171,6 +179,7 @@ class HandwritingViewModel(app: Application, state: SavedStateHandle) : AndroidV
     override fun onCleared() {
         session?.release()
         original?.recycle()
+        paper?.recycle()
         super.onCleared()
     }
 }

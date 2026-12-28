@@ -1,5 +1,7 @@
 # 全能纯净扫（PureScan Pro）
 
+> **1.4.0 更新**：找不到纸边时改按文字和书缝来分左右两页，旁边只拍到一半的邻页自动去掉；自动没分对可以手动“分成两页 / 合回一页”；一级、二级界面全部换成带文字的大按钮；去掉谷歌扫描界面；“去手写”不再擦花印刷字；修正登录夸克后没有自动开始上传。
+>
 > **1.3.0 更新**：重写去阴影和清边（装订凹槽的灰影、露出的旁页、订书钉、黑角、麻点一并去掉，红章和签字保留）；文字识别换成 PP-OCRv6，离线、不依赖谷歌服务，盖了章的字也能认；拍一页的处理明显加快。
 >
 > **1.2.0 更新**：改为自己按快门；每拍一页显示拉平后的成品，可单页重拍；摊开的合同 / 书左右两页自动分开；纸下压着东西鼓包、揉皱、多方向弯曲都能还原成平面（UVDoc 模型，离线运行）。
@@ -8,7 +10,7 @@
 纯本地离线、无广告的安卓扫描工具：厚工程资料连续扫描、文档库检索、拖拽排序/旋转、一键去手写、
 发票/证件拼页、AI 清晰度增强、离线 OCR 转 Word/Excel、Word/Excel/PDF/ZIP 一键转“仿真扫描件”PDF。
 
-技术栈：Kotlin + Coroutines · Jetpack Compose + Material 3 · Room · CameraX · Google ML Kit（仅系统文档扫描入口）· ONNX Runtime（UVDoc 曲面还原 + PP-OCRv6 文字识别）· OpenCV · Coil。
+技术栈：Kotlin + Coroutines · Jetpack Compose + Material 3 · Room · CameraX· ONNX Runtime（UVDoc 曲面还原 + PP-OCRv6 文字识别）· OpenCV · Coil。
 `minSdk 24`，`targetSdk 35`。
 
 ---
@@ -53,17 +55,17 @@ PureScanPro/
             │   ├── OcrEngine.kt                # 离线文字识别（PP-OCRv6）
             │   ├── OcrAndOfficeExportUtils.kt   # 离线中文 OCR、坐标聚类还原表格、纯 Kotlin docx/xlsx/csv 生成
             │   ├── PdfExportUtils.kt            # 流式防 OOM 的 JPEG-PDF 写出器（分档压缩 + 进度）
-            │   ├── DocumentEdgeDetector.kt      # OpenCV 四角检测 + Matrix 透视校正
+            │   ├── DocumentEdgeDetector.kt      # 找纸、分左右页、选拉平方案
+            │   ├── TextLayout.kt                # 看不出纸边时，按文字块和书缝找页面
             │   └── ShareUtils.kt                # FileProvider 分享、另存为、保存到相册
-            ├── scanner/DocumentScanLauncher.kt  # ML Kit 文档扫描入口，无 GMS 自动回落内置相机
             ├── cloud/                           # 云同步：CloudSettings、QuarkProvider、WebDavProvider、CloudSyncWorker
             ├── ui/cloud/CloudSyncScreen.kt      # 云同步设置页 + 夸克网页登录页
             └── ui/
                 ├── AppNavHost.kt                # 路由
                 ├── theme/Theme.kt
-                ├── components/Common.kt         # 缩略图（旋转变换）、通用对话框、进度框
+                ├── components/{Common,Simple}.kt # 缩略图、对话框；大按钮、底部菜单
                 ├── components/CropEditor.kt     # 四角手动微调 + 放大镜
-                ├── home/                        # MainScreen（首页 / 全部文档 / 工具箱 / 我的）
+                ├── home/                        # MainScreen（首页 / 拍照 / 更多，全部文档是首页的下一级）
                 ├── done/DoneScreen.kt           # 扫完页：一键发微信
                 ├── share/ShareActions.kt        # 一键生成并发送
                 ├── detail/                      # DocumentDetailScreen、拖拽排序网格、滤镜/导出面板
@@ -125,26 +127,26 @@ PureScanPro/
 |---|---|
 | 大批量扫描不闪退 | 所有解码按最长边 2800px 降采样；Coil 缩略图按需尺寸解码 + 20% 内存缓存；页面处理受信号量限流（内存 < 500MB 的机型单路）；PDF / Word 流式逐页写盘并 `recycle()`；`largeHeap` |
 | 断点续扫 | 每拍一页**原图立即入库**（`pendingInit`），裁剪增强在后台排队；进程被杀后启动时自动续处理 |
-| 扫描引擎 | 默认 CameraX + OpenCV，自己按快门；设置里可打开自动拍（`AutoCaptureDetector`）；有 GMS 时可在设置里改用谷歌扫描界面 |
+| 扫描引擎 | 默认 CameraX + OpenCV，自己按快门；设置里可打开自动拍（`AutoCaptureDetector`） |
 | 不平整页面 | `PageDetector` 多方式检测纸张外形并拟合弯曲的四边、收掉厚册子露出的下层页边；`PageFlattener` 做透视 + 弯边拉直 + 书脊处间距还原，再按文字行 / 表格线整页拉直 |
 | 任意弯曲 / 鼓包 | `UvDocModel` 预测纸面网格，`PageFlattener.flattenWithModel` 把网格外圈对齐到检测出的纸边后用原图重采样；平整页面跳过模型，结果更差时退回几何法 |
-| 左右两页 | `PageDetector.detectPages`：找书缝（连续暗沟、没有文字横穿、和文字方向垂直）后切成两页，空白背面和只露一条的页不要 |
+| 左右两页 | `PageDetector.detectPages`：找书缝（连续暗沟、没有文字横穿、和文字方向垂直）后切成两页，空白背面和只露一条的页不要。认不出纸边时用 `TextLayout`：两块文字之间有竖直空白、且那里有书缝的明暗或两边文字角度不同才分开，有表格线穿过就不分。手动分合：`DocumentRepository.splitPage / joinPages` |
 | 重拍 | `DocumentRepository.retakePage`：换掉照片，页序和滤镜不变；同一张照片分出来的两页一起换 |
 | 扫完自动整理 | 后台离线识别 → 横着倒着的页自动转正 → `AutoTitle` 按首页标题起名 → 归类；`DoneScreen` 一键发微信 |
 | 文档库检索 | 标题 / 分类 / 全部页面 OCR 文字多关键词 `LIKE` 搜索；分类筛选；按修改时间、创建时间、名称（拼音排序）、页数排序；置顶；合并文档 |
 | 自动归档 | 导入文件或 OCR 后根据标题/内容关键词（合同、纪要、发票、施工…）自动设置分类 |
 | 拖拽排序 / 倒序 / 旋转 | 自定义长按拖拽网格（含边缘自动滚动）；一键反转页序；旋转为非破坏性 `rotationDegrees`，显示与导出时实时生效 |
-| 去手写 | 色彩分离（蓝/蓝黑/红/铅笔/其他彩笔）+ 表格线长游程保护；全笔迹模式按字高/笔画宽度特征判别手写；橡皮擦/还原笔精修、撤销重做、按住对比 |
+| 去手写 | 在原照片上按颜色找笔迹、从去过阴影的成品上擦（蓝/蓝黑/红/其他彩笔，铅笔默认不擦）+ 表格线长游程保护；全笔迹模式按字高/笔画宽度特征判别手写；橡皮擦/还原笔精修、撤销重做 |
 | AI 增强 | 拉普拉斯清晰度、亮度、Immerkær 噪声估计自动触发；背景除法去阴影 + sigma 降噪 + CLAHE + USM 锐化 |
 | 导入转扫描件 | ZIP（Zip Slip 校验、GBK 文件名、1GB/3000 条目上限、过滤 `__MACOSX`）→ docx/xlsx 解析为 HTML → 离屏 WebView 按 A4 在段落/表格行边界智能分页 → 仿真扫描滤镜 → 纯图像 PDF |
 | 导出 | PDF 三档压缩 + A4/跟随图片 + 可选页码；Word 可编辑文字版 / 高清图文版；Excel（每页一个 Sheet）+ UTF-8 BOM CSV；高清图片保存相册或分享 |
 
 ### 云同步（夸克网盘 / WebDAV，WiFi 下自动上传）
-入口：首页右上角 ⚙ 设置 → 云同步。
+入口：更多 → 自动存网盘。
 - 扫描 / 导入的文档先保存在本地；文档新增或修改后静默约 1 分钟，由 WorkManager 排队，**连上 WiFi 时自动在后台上传**（App 退到后台、手机重启后仍有效；每小时补查一次；失败自动重试）。
 - 每份文档导出为 PDF，上传到 `根文件夹/分类/文档名.pdf`；改名、改分类、改页面后会自动更新云端文件（旧版本夸克放回收站，WebDAV 删除）。删除本地文档不会删云端备份。
 - 首页列表中已同步的文档显示 ☁✓ 图标。
-- **夸克网盘**：夸克没有开放官方上传接口，这里用的是夸克网页版接口（参考开源项目 Alist 的实现）：在 App 内“网页登录夸克”（或粘贴电脑浏览器里的 Cookie）。**夸克改接口后可能失效，存在账号被风控的可能**，失效时设置页会提示重新登录。
+- **夸克网盘**：夸克没有开放官方上传接口，这里用的是夸克网页版接口（参考开源项目 Alist 的实现）：在 App 内“网页登录夸克”（或在“其他网盘和更多设置”里粘贴电脑浏览器的 Cookie）。**夸克改接口后可能失效，存在账号被风控的可能**，失效时设置页会提示重新登录。
 - **WebDAV**：坚果云 / 群晖 / NAS / Nextcloud / Alist 都支持，标准协议、最稳定。想稳定地传到夸克，推荐在电脑或 NAS 上部署 Alist 挂载夸克网盘，再用 App 的 WebDAV 上传到 Alist。
 - 账号、密码、Cookie 只保存在本机应用私有目录（`allowBackup=false`）。
 

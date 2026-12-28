@@ -19,11 +19,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Sort
-import androidx.compose.material.icons.automirrored.filled.ViewList
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -33,6 +30,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,7 +48,7 @@ import com.purescan.pro.data.CategoryEntity
 import com.purescan.pro.data.DocumentWithInfo
 import com.purescan.pro.data.SortMode
 
-/** 全部文档：搜索、分类、排序、列表 / 大图 */
+/** 全部文档：搜索、按分类看；不常用的排序、大图、管理分类收进右上角 */
 @Composable
 fun DocsTab(
     docs: List<DocumentWithInfo>,
@@ -69,6 +67,7 @@ fun DocsTab(
     onSort: (SortMode) -> Unit,
     onToggleGrid: () -> Unit,
     onFocused: () -> Unit,
+    onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val focus = remember { FocusRequester() }
@@ -85,17 +84,17 @@ fun DocsTab(
             .background(MaterialTheme.colorScheme.surface)
             .statusBarsPadding()
     ) {
-        Row(Modifier.padding(start = 18.dp, end = 6.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("全部文档", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            IconButton(onClick = onToggleGrid) {
-                Icon(if (grid) Icons.AutoMirrored.Filled.ViewList else Icons.Default.GridView, if (grid) "看列表" else "看大图")
-            }
+        Row(Modifier.padding(start = 4.dp, end = 6.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
+            Text("全部文档", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             Box {
-                IconButton(onClick = { sortMenu = true }) { Icon(Icons.AutoMirrored.Filled.Sort, "排序") }
+                TextButton(onClick = { sortMenu = true }) { Text("排列方式") }
                 DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+                    DropdownMenuItem(text = { Text(if (grid) "看列表" else "看大图") }, onClick = { onToggleGrid(); sortMenu = false })
                     SortMode.entries.forEach { m ->
-                        DropdownMenuItem(text = { Text((if (m == sort) "✓ " else "    ") + m.label) }, onClick = { onSort(m); sortMenu = false })
+                        DropdownMenuItem(text = { Text("按" + m.label + if (m == sort) "  ✓" else "") }, onClick = { onSort(m); sortMenu = false })
                     }
+                    DropdownMenuItem(text = { Text("增减分类") }, onClick = { onManageCategories(); sortMenu = false })
                 }
             }
         }
@@ -119,7 +118,6 @@ fun DocsTab(
             items(categories, key = { it.name }) { c ->
                 FilterChip(selected = category == c.name, onClick = { onCategory(if (category == c.name) null else c.name) }, label = { Text(c.name) })
             }
-            item { FilterChip(selected = false, onClick = onManageCategories, label = { Text("管理分类") }, leadingIcon = { Icon(Icons.Default.Edit, null) }) }
         }
         if (docs.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -135,7 +133,7 @@ fun DocsTab(
         } else {
             LazyColumn(contentPadding = PaddingValues(bottom = 36.dp)) {
                 items(docs, key = { it.doc.id }) { d ->
-                    DocRow(d, d.doc.id in organizing, d.doc.id in selected, selected.isNotEmpty(), showQuick = false, actions = actions)
+                    DocRow(d, d.doc.id in organizing, d.doc.id in selected, selected.isNotEmpty(), actions)
                 }
             }
         }

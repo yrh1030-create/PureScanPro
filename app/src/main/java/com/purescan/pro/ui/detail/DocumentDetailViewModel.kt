@@ -43,7 +43,7 @@ class DocumentDetailViewModel(app: Application, state: SavedStateHandle) : Andro
 
     fun reverse() = viewModelScope.launch {
         repo.reverse(docId)
-        messages.emit("已反转页序")
+        messages.emit("页序已倒过来")
     }
 
     fun reorder(ids: List<Long>) = viewModelScope.launch { repo.reorder(docId, ids) }
@@ -53,29 +53,19 @@ class DocumentDetailViewModel(app: Application, state: SavedStateHandle) : Andro
         messages.emit("已删除 ${ids.size} 页")
     }
 
-    fun setFilter(ids: List<Long>, filter: FilterType, scanSim: Boolean) = viewModelScope.launch {
-        val ps = pages.value.filter { it.id in ids }
-        val simChanged = ps.filter { it.scanSim != scanSim }.map { it.id }
-        repo.setFilter(ids, filter)
-        if (simChanged.isNotEmpty()) repo.setScanSim(simChanged, scanSim)
-        messages.emit("已对 ${ids.size} 页应用「${filter.label}」" + if (scanSim) " + 仿真扫描" else "")
+    fun setFilter(ids: List<Long>, filter: FilterType) = viewModelScope.launch { repo.setFilter(ids, filter) }
+    fun setScanSim(ids: List<Long>, on: Boolean) = viewModelScope.launch { repo.setScanSim(ids, on) }
+
+    /** 分页、合页都从原始照片重新处理 */
+    fun split(id: Long) = viewModelScope.launch {
+        busy.value = BusyState("正在分成两页…")
+        try { repo.splitPage(id) } finally { busy.value = null }
+        messages.emit("已分成两页，往左滑看第二页")
     }
 
-    fun toggleAi(ids: List<Long>) = viewModelScope.launch {
-        if (ids.isEmpty()) return@launch
-        val ps = pages.value.filter { it.id in ids }
-        val on = !ps.all { it.aiEnhance }
-        repo.setAiEnhance(ids, on)
-        messages.emit(if (on) "AI 增强已开启（${ids.size} 页），后台处理中…" else "已关闭 AI 增强（${ids.size} 页）")
-    }
-
-    fun addScanned(uris: List<Uri>, insertAt: Int?) = viewModelScope.launch {
-        busy.value = BusyState("正在加入扫描页…", 0f)
-        try {
-            repo.addUriPages(docId, uris, insertAt, autoCrop = false) { d, t -> busy.value = BusyState("正在加入扫描页 $d/$t", d.toFloat() / t) }
-        } finally {
-            busy.value = null
-        }
+    fun join(id: Long) = viewModelScope.launch {
+        busy.value = BusyState("正在合回一页…")
+        try { repo.joinPages(id) } finally { busy.value = null }
     }
 
     fun addGallery(uris: List<Uri>, insertAt: Int?) = viewModelScope.launch {
@@ -125,35 +115,23 @@ class DocumentDetailViewModel(app: Application, state: SavedStateHandle) : Andro
 
     fun exportPdf(options: PdfExportUtils.Options) = runExport("正在生成 PDF…") {
         val f = repo.exportPdf(docId, options, progress("正在生成 PDF"))
-        ExportResult("PDF 导出完成", listOf(f))
+        ExportResult("PDF 好了", listOf(f))
     }
 
     fun exportWord(editable: Boolean) = runExport(if (editable) "正在识别文字…" else "正在生成 Word…") {
-        val f = if (editable) repo.exportWordText(docId, progress("正在离线识别文字"))
+        val f = if (editable) repo.exportWordText(docId, progress("正在识别文字"))
         else repo.exportWordImages(docId, progress("正在生成 Word 图文版"))
-        ExportResult("Word 导出完成", listOf(f), if (editable) "文字由离线 OCR 识别，建议打开后校对" else null)
+        ExportResult("Word 好了", listOf(f), if (editable) "字是自动认的，数字、人名请核对一遍" else null)
     }
 
     fun exportExcel() = runExport("正在识别表格…") {
-        val (xlsx, csv) = repo.exportExcel(docId, progress("正在离线识别表格"))
-        ExportResult("Excel 导出完成", listOf(xlsx, csv), "每页一个工作表；CSV 带 UTF-8 BOM，WPS/Excel 打开不乱码")
+        val (xlsx, _) = repo.exportExcel(docId, progress("正在识别表格"))
+        ExportResult("Excel 好了", listOf(xlsx), "金额和数字请核对一遍")
     }
 
     fun shareImages() = runExport("正在准备图片…") {
         val files = repo.exportImages(docId, progress("正在准备图片"))
-        ExportResult("图片已生成", files)
-    }
-
-    fun saveToGallery() = viewModelScope.launch {
-        busy.value = BusyState("正在保存到相册…", 0f)
-        try {
-            val n = repo.saveImagesToGallery(docId, progress("正在保存到相册"))
-            messages.emit("已保存 $n 张图片到相册（Pictures/PureScan）")
-        } catch (e: Exception) {
-            messages.emit("保存失败：${e.message}")
-        } finally {
-            busy.value = null
-        }
+        ExportResult("图片好了", files)
     }
 
     fun mimeOf(f: File) = ShareUtils.mimeOf(f)

@@ -183,9 +183,14 @@ object PageFlattener {
                 val dx = (gx[k + 1] + (gx[k + gw + 1] - gx[k + 1]) * ay - x0) / f
                 val dy = (gy[k + 1] + (gy[k + gw + 1] - gy[k + 1]) * ay - y0) / f
                 val from = i * f
-                for (x in from until min(plan.w, from + f)) {
-                    val t = x - from
-                    out[row + x] = cubic(src, x0 + dx * t, y0 + dy * t)
+                val to = min(plan.w, from + f)
+                // 整小段都在照片里（绝大多数）就不用逐点判断，取样函数越短越快
+                if (inPhoto(src, x0, y0) && inPhoto(src, x0 + dx * f, y0 + dy * f)) {
+                    for (x in from until to) out[row + x] = cubic(src, x0 + dx * (x - from), y0 + dy * (x - from))
+                } else for (x in from until to) {
+                    val sx = x0 + dx * (x - from)
+                    val sy = y0 + dy * (x - from)
+                    out[row + x] = if (inPhoto(src, sx, sy)) cubic(src, sx, sy) else BLANK
                 }
             }
         }
@@ -686,7 +691,10 @@ object PageFlattener {
             val t = grid[j][i] + (grid[j][i + 1] - grid[j][i]) * ax
             val b = grid[j + 1][i] + (grid[j + 1][i + 1] - grid[j + 1][i]) * ax
             // 不取最边上那几行：那里可能带一丝桌面，拉伸后会变成黑边
-            base.map.map(x, (y + (t + (b - t) * ay) * base.h).coerceIn(base.h * 0.008f, base.h * 0.992f), out)
+            val to = y + (t + (b - t) * ay) * base.h
+            // 离页面还远的地方没有内容可取，留白；硬拿最边上一行去填会拉出一片条形码似的竖纹
+            if (to < -base.h * 0.004f || to > base.h * 1.004f) { out[0] = OUTSIDE; out[1] = OUTSIDE }
+            else base.map.map(x, to.coerceIn(base.h * 0.008f, base.h * 0.992f), out)
         }
     }
 
@@ -790,7 +798,13 @@ object PageFlattener {
         }
     }
 
-    /** Catmull-Rom 双三次取样，文字边缘比双线性清楚；超出范围处取边缘像素 */
+    private const val OUTSIDE = -1e5f
+    private val BLANK = PixelOps.gray(250)
+
+    /** 照片外面当作白纸 */
+    private fun inPhoto(s: Image, x: Float, y: Float) = x >= -2f && y >= -2f && x <= s.w + 1f && y <= s.h + 1f
+
+    /** Catmull-Rom 双三次取样，文字边缘比双线性清楚；超出一点点时取边缘像素 */
     private fun cubic(s: Image, fx: Float, fy: Float): Int {
         val x = fx.coerceIn(0f, (s.w - 1).toFloat())
         val y = fy.coerceIn(0f, (s.h - 1).toFloat())

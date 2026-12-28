@@ -43,12 +43,6 @@ class FileStore(context: Context) {
     fun exportFile(name: String) = File(exportDir, name)
 }
 
-enum class ScanEngine(val label: String, val desc: String) {
-    AUTO("全自动扫描（推荐）", "自己按快门，拍完自动切边拉平、起名归类"),
-    MLKIT("谷歌扫描界面", "需要 Google Play 服务，每次要自己点确认保存"),
-    BUILTIN("内置相机", "与全自动相同"),
-}
-
 /** 导入 Word / Excel / PDF 时自动套用的效果 */
 enum class ImportStyle(val label: String, val desc: String) {
     COLOR_SCAN("彩色扫描件", "像真的扫出来的一样，保留红章和彩色"),
@@ -59,17 +53,6 @@ enum class ImportStyle(val label: String, val desc: String) {
 /** 应用设置（SharedPreferences + StateFlow） */
 class AppSettings(context: Context) {
     private val sp = context.getSharedPreferences("purescan_settings", Context.MODE_PRIVATE)
-
-    private val _engine = MutableStateFlow(
-        runCatching { ScanEngine.valueOf(sp.getString("engine", ScanEngine.AUTO.name)!!) }.getOrDefault(ScanEngine.AUTO)
-    )
-    val engine: StateFlow<ScanEngine> = _engine.asStateFlow()
-
-    private val _autoEnhance = MutableStateFlow(sp.getBoolean("auto_enhance", true))
-    val autoEnhance: StateFlow<Boolean> = _autoEnhance.asStateFlow()
-
-    private val _autoDeskew = MutableStateFlow(sp.getBoolean("auto_deskew", true))
-    val autoDeskew: StateFlow<Boolean> = _autoDeskew.asStateFlow()
 
     private val _defaultFilter = MutableStateFlow(FilterType.of(sp.getString("default_filter", FilterType.RED_STAMP.name)))
     val defaultFilter: StateFlow<FilterType> = _defaultFilter.asStateFlow()
@@ -93,9 +76,6 @@ class AppSettings(context: Context) {
 
     fun setAutoShoot(v: Boolean) { sp.edit().putBoolean("auto_shoot_on", v).apply(); _autoShoot.value = v }
     fun setImportStyle(v: ImportStyle) { sp.edit().putString("import_style", v.name).apply(); _importStyle.value = v }
-    fun setEngine(v: ScanEngine) { sp.edit().putString("engine", v.name).apply(); _engine.value = v }
-    fun setAutoEnhance(v: Boolean) { sp.edit().putBoolean("auto_enhance", v).apply(); _autoEnhance.value = v }
-    fun setAutoDeskew(v: Boolean) { sp.edit().putBoolean("auto_deskew", v).apply(); _autoDeskew.value = v }
     fun setDefaultFilter(v: FilterType) { sp.edit().putString("default_filter", v.name).apply(); _defaultFilter.value = v }
     fun setGridView(v: Boolean) { sp.edit().putBoolean("home_grid", v).apply(); _gridView.value = v }
     fun setSortMode(v: SortMode) { sp.edit().putString("sort_mode", v.name).apply(); _sortMode.value = v }

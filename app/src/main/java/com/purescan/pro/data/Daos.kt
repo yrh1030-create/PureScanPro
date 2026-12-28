@@ -111,6 +111,10 @@ abstract class PageDao {
     @Query("UPDATE pages SET rawPath = :raw, cropQuad = :quad, pendingInit = 1, isProcessing = 1 WHERE id = :id")
     abstract suspend fun setRecrop(id: Long, raw: String, quad: String?)
 
+    /** 页面内容变了（分页、合页），文字要重新认 */
+    @Query("UPDATE pages SET ocrText = NULL, ocrJson = NULL WHERE id = :id")
+    abstract suspend fun clearOcr(id: Long)
+
     @Query("UPDATE pages SET originalPath = :orig, isProcessing = 1 WHERE id = :id")
     abstract suspend fun setOriginal(id: Long, orig: String)
 
