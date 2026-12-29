@@ -25,7 +25,7 @@ class PicturesTest {
     fun wholeWay() {
         val dir = System.getProperty("scan.pics")?.let { File(it) }
         assumeTrue(dir != null && dir.isDirectory)
-        nu.pattern.OpenCV.loadLocally()
+        TestCv.load()
         DocumentEdgeDetector::class.java.declaredMethods.first { it.name.startsWith("markLoaded") }.invoke(DocumentEdgeDetector)
         DocumentEdgeDetector.model = UvDocModel { File("src/main/assets/uvdoc_grid.onnx").readBytes() }
         OcrEngine.instance = OcrEngine { File("src/main/assets/$it").readBytes() }

@@ -107,6 +107,14 @@ internal object PageDetector {
             v.sort()
             v[56] // 取较亮的分位，避免被文字干扰
         } ?: 0.5f
+        // 粗线条的表格会被看成左右两块：有横线连着的是同一张纸，拼回去
+        val c1 = lerp(a1, b1, f)
+        val c2 = lerp(a2, b2, f)
+        val across = (if (sideways) hypot((q1.tr.x - q1.tl.x) * w, (q1.tr.y - q1.tl.y) * h) else hypot((q1.bl.x - q1.tl.x) * w, (q1.bl.y - q1.tl.y) * h)) * 0.08f
+        if (TableLines.isRule(lum, w, h, c1.x * w, c1.y * h, c2.x * w, c2.y * h, across)) {
+            val one = if (sideways) Quad(q1.tl, q2.tr, q2.br, q1.bl) else Quad(q1.tl, q1.tr, q2.br, q2.bl)
+            return listOf(PageFlattener.Shape(one))
+        }
         fun mid(a: NPoint, b: NPoint) = lerp(a, b, f).let { NPoint(it.x.coerceIn(0f, 1f), it.y.coerceIn(0f, 1f)) }
         val parts = if (sideways) {
             val t = mid(q1.tr, q2.tl)
@@ -246,6 +254,15 @@ internal object PageDetector {
         val along = PageFlattener.lineCount(PageFlattener.Image(rot, n, n))
         trace?.invoke("行$across 列$along")
         if (across < 4 || across < along) return null
+        // 表格的竖线也是一条从上到下的暗线
+        fun point(s0: Double, t: Double) = (if (turned) hm.x(t, s0) to hm.y(t, s0) else hm.x(s0, t) to hm.y(s0, t))
+        val (ax, ay) = point(bt / n.toDouble(), 0.03)
+        val (bx, by) = point(bb / n.toDouble(), 0.97)
+        val (ex, ey) = point(min(0.98, (bt + bb) / 2.0 / n + 0.04), 0.5)
+        val (cx, cy) = point((bt + bb) / 2.0 / n, 0.5)
+        val reach = hypot(ex - cx, ey - cy).toFloat()
+        val full = PixelOps.luminance(px)
+        if (TableLines.isRule(full, w, h, ax.toFloat(), ay.toFloat(), bx.toFloat(), by.toFloat(), reach)) return null
         return bt / n.toFloat() to bb / n.toFloat()
     }
 

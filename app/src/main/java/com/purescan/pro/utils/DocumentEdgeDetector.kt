@@ -97,9 +97,15 @@ object DocumentEdgeDetector {
      */
     fun detectPages(bitmap: Bitmap): List<PageFlattener.Shape> {
         var sure = false
+        var broken = false
         val byEdge = analyse(bitmap) { px, w, h ->
-            PageDetector.detectPages(px, w, h).also { sure = it.size == 1 && plainPage(px, w, h, it[0].quad) }
+            PageDetector.detectPages(px, w, h).also {
+                broken = it.size == 1 && TableLines.cutsTable(PixelOps.luminance(px), w, h, it[0].quad)
+                sure = it.size == 1 && !broken && plainPage(px, w, h, it[0].quad)
+            }
         }.orEmpty()
+        // 影子把表格隔成两半，只认出了半张：改为靠文字找整张纸
+        if (broken) findByText(bitmap, false)?.let { t -> trace?.invoke("纸边切在表格中间"); return t.pages.map { PageFlattener.Shape(it) } }
         if (sure) return byEdge
         if (byEdge.size > 1) {
             // 靠外那侧伸出画面、又明显窄一截：多半是没拍全的旁页，看看字是不是断的

@@ -13,8 +13,8 @@ android {
         applicationId = "com.purescan.pro"
         minSdk = 24
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.5.0"
+        versionCode = 7
+        versionName = "1.5.1"
         vectorDrawables { useSupportLibrary = true }
         // 只打包主流手机 CPU 架构，显著减小 APK 体积（OpenCV / ML Kit 都带有 so 库）
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }

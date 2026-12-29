@@ -71,7 +71,7 @@ internal object TextLayout {
         // 明暗在更小的图上看，噪点和笔画影响小
         val f = max(1, max(img.w, img.h) / 600)
         val low = Look(PageFlattener.shrink(img, f), f)
-        val cut = gutter(rows, img.w, img.h)?.let { seam(low, rows, it, img.w, img.h) }
+        val cut = gutter(rows, img.w, img.h)?.let { seam(img, low, rows, it) }
         if (cut == null) {
             if (split) return null
             val q = page(low, rows, img.w, img.h, null, null) ?: return null
@@ -149,7 +149,9 @@ internal object TextLayout {
      * 空白里要真有书缝才算两页：从上到下一条暗沟或明暗分界，或者两边的字明显不在一个方向上。
      * 一张纸上分两栏的试卷、横表没有这些，不会被切开。
      */
-    private fun seam(low: Look, rows: List<Row>, gap: Gap, w: Int, h: Int): Cut? {
+    private fun seam(img: PageFlattener.Image, low: Look, rows: List<Row>, gap: Gap): Cut? {
+        val w = img.w
+        val h = img.h
         val n = 60
         val y0 = gap.top
         val y1 = gap.bottom
@@ -189,7 +191,15 @@ internal object TextLayout {
         if (lines > 0.05f) return null
         val shade = bestScore > 0.022f && bestHit > 0.7f
         val askew = turn > tan(2.0 / 180 * PI).toFloat() && bestScore > 0.008f
-        return if (shade || askew) best ?: gap.cut else null
+        if (!shade && !askew) return null
+        val cut = best ?: gap.cut
+        fun x(y: Float) = cut.a + cut.b * (y - h / 2f)
+        // 上下多看一些，把首尾的边框也数进去
+        val more = (y1 - y0) * 0.25f
+        val from = max(0f, y0 - more)
+        val to = min(h - 1f, y1 + more)
+        if (TableLines.isRule(PixelOps.luminance(img.px), w, h, x(from), from, x(to), to, max(12f, min(gap.half * 0.8f, w * 0.04f)))) return null
+        return cut
     }
 
     /** 空白处有多少横线穿过（表格） */

@@ -27,7 +27,7 @@ class FlattenSamplesTest {
     fun flattenSamples() {
         val dir = System.getProperty("scan.samples")?.let { File(it) }
         assumeTrue(dir != null && dir.isDirectory)
-        nu.pattern.OpenCV.loadLocally()
+        TestCv.load()
         DocumentEdgeDetector.model = UvDocModel { File("src/main/assets/uvdoc_grid.onnx").readBytes() }
         val only = System.getProperty("scan.only") ?: ""
         val log = java.util.Collections.synchronizedList(ArrayList<String>())

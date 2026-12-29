@@ -1,5 +1,7 @@
 # 全能纯净扫（PureScan Pro）
 
+> **1.5.1 更新**：修复扫单张表格时被切成两页、或只剩半张的问题（表格竖线被当成了书缝）；影子压在表格中间时也能找到整张纸。
+>
 > **1.5.0 更新**：Word 导入重写，编号、项目符号、底纹、段落边框、制表位、页眉页脚、页码、横向页、浮动图章都按 Word 的排法来，导入后是干净白底、颜色不变，不再加灰底和歪斜；手机截图、电子图片从相册导入时原样保留，不再切边拉弯；装订本里拍歪的字会扶正，露出的桌面、手指擦掉，紧挨着它们的字不再跟着被擦；修复只有文字没有纸边时最后一行被裁掉。
 >
 > **1.4.0 更新**：找不到纸边时改按文字和书缝来分左右两页，旁边只拍到一半的邻页自动去掉；自动没分对可以手动“分成两页 / 合回一页”；一级、二级界面全部换成带文字的大按钮；去掉谷歌扫描界面；“去手写”不再擦花印刷字；修正登录夸克后没有自动开始上传。
@@ -61,6 +63,7 @@ PureScanPro/
             │   ├── OcrAndOfficeExportUtils.kt   # 离线中文 OCR、坐标聚类还原表格、纯 Kotlin docx/xlsx/csv 生成
             │   ├── PdfExportUtils.kt            # 流式防 OOM 的 JPEG-PDF 写出器（分档压缩 + 进度）
             │   ├── DocumentEdgeDetector.kt      # 找纸、分左右页、选拉平方案
+            │   ├── TableLines.kt                # 分清书缝和表格竖线
             │   ├── TextLayout.kt                # 看不出纸边时，按文字块和书缝找页面
             │   └── ShareUtils.kt                # FileProvider 分享、另存为、保存到相册
             ├── cloud/                           # 云同步：CloudSettings、QuarkProvider、WebDavProvider、CloudSyncWorker
@@ -135,7 +138,7 @@ PureScanPro/
 | 扫描引擎 | 默认 CameraX + OpenCV，自己按快门；设置里可打开自动拍（`AutoCaptureDetector`） |
 | 不平整页面 | `PageDetector` 多方式检测纸张外形并拟合弯曲的四边、收掉厚册子露出的下层页边；`PageFlattener` 做透视 + 弯边拉直 + 书脊处间距还原，再按文字行 / 表格线整页拉直 |
 | 任意弯曲 / 鼓包 | `UvDocModel` 预测纸面网格，`PageFlattener.flattenWithModel` 把网格外圈对齐到检测出的纸边后用原图重采样；平整页面跳过模型，结果更差时退回几何法 |
-| 左右两页 | `PageDetector.detectPages`：找书缝（连续暗沟、没有文字横穿、和文字方向垂直）后切成两页，空白背面和只露一条的页不要。认不出纸边时用 `TextLayout`：两块文字之间有竖直空白、且那里有书缝的明暗或两边文字角度不同才分开，有表格线穿过就不分。手动分合：`DocumentRepository.splitPage / joinPages` |
+| 左右两页 | `PageDetector.detectPages`：找书缝（连续暗沟、没有文字横穿、和文字方向垂直）后切成两页，空白背面和只露一条的页不要。认不出纸边时用 `TextLayout`：两块文字之间有竖直空白、且那里有书缝的明暗或两边文字角度不同才分开，有表格线穿过就不分。两种办法都要再过一遍 `TableLines`：暗线上有横线穿过的是表格竖线，不是书缝。手动分合：`DocumentRepository.splitPage / joinPages` |
 | 重拍 | `DocumentRepository.retakePage`：换掉照片，页序和滤镜不变；同一张照片分出来的两页一起换 |
 | 扫完自动整理 | 后台离线识别 → 横着倒着的页自动转正 → `AutoTitle` 按首页标题起名 → 归类；`DoneScreen` 一键发微信 |
 | 文档库检索 | 标题 / 分类 / 全部页面 OCR 文字多关键词 `LIKE` 搜索；分类筛选；按修改时间、创建时间、名称（拼音排序）、页数排序；置顶；合并文档 |

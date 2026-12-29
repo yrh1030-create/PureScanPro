@@ -20,7 +20,7 @@ class SpeedTest {
     fun timePerPage() = runBlocking<Unit> {
         val dir = System.getProperty("scan.samples")?.let { File(it) }
         assumeTrue(dir != null && System.getProperty("scan.speed") != null)
-        nu.pattern.OpenCV.loadLocally()
+        TestCv.load()
         DocumentEdgeDetector::class.java.declaredMethods.first { it.name.startsWith("markLoaded") }.invoke(DocumentEdgeDetector)
         DocumentEdgeDetector.model = UvDocModel { File("src/main/assets/uvdoc_grid.onnx").readBytes() }
         val repo = ApplicationProvider.getApplicationContext<android.app.Application>().appContainer.repository

@@ -40,7 +40,7 @@ class PipelineTest {
         val d = System.getProperty("scan.samples")?.let { File(it) }
         assumeTrue(d != null && d.isDirectory)
         dir = d!!
-        nu.pattern.OpenCV.loadLocally()
+        TestCv.load()
         DocumentEdgeDetector.markLoaded()
     }
 
