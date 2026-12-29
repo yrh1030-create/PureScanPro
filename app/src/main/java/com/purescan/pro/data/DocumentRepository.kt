@@ -10,8 +10,11 @@ import com.purescan.pro.FileStore
 import com.purescan.pro.utils.AiEnhanceUtils
 import com.purescan.pro.utils.AutoTitle
 import com.purescan.pro.utils.BitmapUtils
+import com.purescan.pro.utils.DigitalPicture
 import com.purescan.pro.utils.DocumentEdgeDetector
+import com.purescan.pro.utils.DocxToHtml
 import com.purescan.pro.utils.FileImportAndScanSimUtils
+import com.purescan.pro.utils.PagedHtml
 import com.purescan.pro.utils.FilterType
 import com.purescan.pro.utils.ImageFilterUtils
 import com.purescan.pro.utils.OcrAndOfficeExportUtils
@@ -333,10 +336,7 @@ class DocumentRepository(
             val f = store.newPageFile(if (autoCrop) "raw" else "orig")
             try {
                 BitmapUtils.copyUriToFile(context, uri, f)
-                val id = insertPage(
-                    docId, f, if (autoCrop) f else null, pos, settings.defaultFilter.value,
-                    scanSim = false, ai = false, autoCrop = autoCrop, quad = null, pendingInit = true
-                )
+                val id = insertPicture(docId, f, pos, autoCrop)
                 if (pos != null) pos += 1
                 ids += id
                 scheduleProcess(id)
@@ -347,6 +347,17 @@ class DocumentRepository(
             onProgress?.invoke(i + 1, uris.size)
         }
         ids
+    }
+
+    /** 拍的照片：切边拉平去阴影；手机截图、电子图片：原样放进去，一点不动 */
+    private suspend fun insertPicture(docId: Long, f: File, insertAt: Int?, autoCrop: Boolean): Long {
+        if (DigitalPicture.check(f)) {
+            return insertPage(docId, f, null, insertAt, FilterType.ORIGINAL, scanSim = false, ai = false, autoCrop = false, quad = null, pendingInit = false)
+        }
+        return insertPage(
+            docId, f, if (autoCrop) f else null, insertAt, settings.defaultFilter.value,
+            scanSim = false, ai = false, autoCrop = autoCrop, quad = null, pendingInit = true
+        )
     }
 
     /** 新建文档并放入一张已生成好的位图（拼页 / 去手写另存） */
@@ -847,15 +858,16 @@ class DocumentRepository(
             val title = opts.title?.takeIf { it.isNotBlank() }
                 ?: if (collected.items.size == 1) first else "$first 等${collected.items.size}个文件"
             val docId = createDocument(title, guessCategory(title))
-            val filter = if (opts.scanSim) (if (opts.colorScan) FilterType.RED_STAMP else FilterType.BW) else FilterType.ORIGINAL
+            // 电脑排出来的页面本来就是白底，再去底只会把图片和底纹的颜色洗掉
+            val filter = if (opts.scanSim && !opts.colorScan) FilterType.BW else FilterType.ORIGINAL
             val newIds = ArrayList<Long>()
             val skipped = collected.skipped.toMutableList()
 
-            suspend fun addBitmap(b: Bitmap) {
+            suspend fun addBitmap(b: Bitmap, look: FilterType = filter) {
                 val f = store.newPageFile("orig")
-                BitmapUtils.saveJpeg(b, f, 92)
+                BitmapUtils.saveJpeg(b, f, 93)
                 b.recycle()
-                newIds += insertPage(docId, f, null, null, filter, opts.scanSim, false, false, null, false)
+                newIds += insertPage(docId, f, null, null, look, opts.scanSim, false, false, null, false)
             }
 
             val n = collected.items.size
@@ -866,24 +878,27 @@ class DocumentRepository(
                     when (item.kind) {
                         FileImportAndScanSimUtils.Kind.IMAGE -> {
                             onProgress("正在导入图片 $label", frac)
-                            BitmapUtils.decodeSampled(item.file.path)?.let { addBitmap(it) }
+                            val f = store.newPageFile("raw")
+                            item.file.copyTo(f, overwrite = true)
+                            newIds += insertPicture(docId, f, null, autoCrop = true)
                         }
                         FileImportAndScanSimUtils.Kind.PDF -> {
                             FileImportAndScanSimUtils.renderPdf(item.file) { b, i, total ->
                                 onProgress("正在渲染 PDF 第 ${i + 1}/$total 页 $label", frac)
-                                addBitmap(b)
+                                // PDF 里装的是别人扫的灰底页面时，照样去底变白
+                                addBitmap(b, if (filter == FilterType.ORIGINAL && opts.scanSim && !DigitalPicture.check(b)) FilterType.RED_STAMP else filter)
                             }
                         }
                         FileImportAndScanSimUtils.Kind.DOCX -> {
                             onProgress("正在解析并排版 Word $label", frac)
-                            val doc = FileImportAndScanSimUtils.docxToHtml(item.file, File(work, "media_$idx"))
-                            FileImportAndScanSimUtils.renderHtmlToPages(context, doc, work) { addBitmap(it) }
+                            val docs = DocxToHtml.convert(item.file, File(work, "media_$idx"))
+                            PagedHtml.render(context, docs, work) { addBitmap(it) }
+                            val lost = docs.sumOf { it.lostPictures }
+                            if (lost > 0) skipped += "${item.displayName} 里有 $lost 张特殊格式的图没能显示"
                         }
                         FileImportAndScanSimUtils.Kind.XLSX -> {
                             onProgress("正在解析并排版 Excel $label", frac)
-                            FileImportAndScanSimUtils.xlsxToHtml(item.file).forEach { sheet ->
-                                FileImportAndScanSimUtils.renderHtmlToPages(context, sheet, work) { addBitmap(it) }
-                            }
+                            PagedHtml.render(context, FileImportAndScanSimUtils.xlsxToHtml(item.file), work) { addBitmap(it) }
                         }
                         else -> Unit
                     }
@@ -897,7 +912,7 @@ class DocumentRepository(
                 throw IOException("文件中没有可渲染的页面\n" + skipped.joinToString("\n"))
             }
             newIds.forEachIndexed { i, id ->
-                onProgress(if (opts.scanSim) "正在生成仿真扫描效果 ${i + 1}/${newIds.size}" else "正在处理页面 ${i + 1}/${newIds.size}", 0.5f + 0.5f * (i + 1) / newIds.size)
+                onProgress("正在处理页面 ${i + 1}/${newIds.size}", 0.5f + 0.5f * (i + 1) / newIds.size)
                 processPage(id)
             }
             ImportResult(docId, newIds.size, skipped)

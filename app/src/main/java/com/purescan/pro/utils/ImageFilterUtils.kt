@@ -1,10 +1,7 @@
 package com.purescan.pro.utils
 
 import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Paint
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** 页面滤镜类型 */
@@ -88,69 +85,31 @@ object ImageFilterUtils {
     // 仿真扫描件效果生成器
     // ------------------------------------------------------------------
 
-    data class ScanSimOptions(
-        val seed: Long,
-        /** 纸张颗粒噪点强度 0..2 */
-        val grain: Float = 1f,
-        /** 极轻微随机倾斜 ±0.3°~0.8° */
-        val tilt: Boolean = true,
-        /** 轻微边缘阴影 */
-        val edgeShadow: Boolean = true,
-        /** 轻微对比度抖动 */
-        val contrastJitter: Boolean = true,
-    )
+    data class ScanSimOptions(val seed: Long)
 
     /**
-     * 给页面施加“真实扫描仪”物理特征：纸张底色、颗粒噪点、轻微对比度变化、边缘阴影、轻微倾斜。
-     * 输出为普通位图（最终会以纯图像形式写入 PDF，不可编辑）。
+     * 像好的扫描仪扫出来的：纸是干净的纯白、端端正正，只有墨迹带一点点深浅不匀，不像电脑直接画的那样死黑。
+     * 不加灰底、不歪、不加边缘阴影——那些只会让页面显得脏。
      */
     fun simulateScan(src: Bitmap, opt: ScanSimOptions): Bitmap {
-        val rnd = java.util.Random(opt.seed * 7919L + 17L)
         val w = src.width
         val h = src.height
         val px = PixelOps.pixelsOf(src)
-        val contrast = if (opt.contrastJitter) 0.93f + rnd.nextFloat() * 0.06f else 1f
-        val paper = 246 - rnd.nextInt(6) // 纸张不是绝对纯白
-        val grainAmp = (5f * opt.grain).roundToInt().coerceAtLeast(0)
-        // 边缘阴影：随机选择左侧（装订边）或上侧
-        val shadowLeft = rnd.nextBoolean()
-        val shadowWidth = max(4f, (if (shadowLeft) w else h) * (0.015f + rnd.nextFloat() * 0.015f))
-        val shadowDepth = 10 + rnd.nextInt(12)
-        var seed = (opt.seed xor 0x5DEECE66DL).toInt() or 1
-        for (y in 0 until h) {
-            val row = y * w
-            for (x in 0 until w) {
-                val i = row + x
-                val c = px[i]
-                // xorshift 伪随机，速度远快于 Random
-                seed = seed xor (seed shl 13)
-                seed = seed xor (seed ushr 17)
-                seed = seed xor (seed shl 5)
-                val noise = if (grainAmp > 0) (seed % (grainAmp + 1)) else 0
-                var shade = 0
-                if (opt.edgeShadow) {
-                    val d = if (shadowLeft) x.toFloat() else y.toFloat()
-                    if (d < shadowWidth) shade = ((1f - d / shadowWidth) * (1f - d / shadowWidth) * shadowDepth).roundToInt()
-                }
-                fun tone(v: Int): Int {
-                    var t = ((v - 128) * contrast + 128).roundToInt()
-                    t = t * paper / 255
-                    return PixelOps.clamp(t + noise - shade)
-                }
-                px[i] = PixelOps.argb(tone(PixelOps.red(c)), tone(PixelOps.green(c)), tone(PixelOps.blue(c)))
-            }
+        var seed = (opt.seed * 7919L + 17L).toInt() or 1
+        for (i in px.indices) {
+            // xorshift 伪随机，速度远快于 Random
+            seed = seed xor (seed shl 13)
+            seed = seed xor (seed ushr 17)
+            seed = seed xor (seed shl 5)
+            val c = px[i]
+            val dark = 255 - PixelOps.lumOf(c)
+            if (dark < 6) continue
+            // 越黑的地方变化越多：纯黑变成 10～26 的深灰，浅色底纹几乎不动
+            val d = (18 + seed % 9) * dark / 255
+            px[i] = PixelOps.argb(
+                PixelOps.clamp(PixelOps.red(c) + d), PixelOps.clamp(PixelOps.green(c) + d), PixelOps.clamp(PixelOps.blue(c) + d)
+            )
         }
-        val toned = PixelOps.bitmapOf(px, w, h)
-        if (!opt.tilt) return toned
-        val angle = (0.3f + rnd.nextFloat() * 0.5f) * if (rnd.nextBoolean()) 1f else -1f
-        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(out)
-        canvas.drawColor(PixelOps.gray(paper - 4))
-        canvas.save()
-        canvas.rotate(angle, w / 2f, h / 2f)
-        canvas.drawBitmap(toned, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
-        canvas.restore()
-        toned.recycle()
-        return out
+        return PixelOps.bitmapOf(px, w, h)
     }
 }

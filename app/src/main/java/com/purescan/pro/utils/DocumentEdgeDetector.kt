@@ -253,9 +253,25 @@ object DocumentEdgeDetector {
         return PageFlattener.render(photo, plan)
     }
 
-    /** 只在缩略图上比较各种拉法，选出最平的一种；null 表示不用动 */
+    /** 只在缩略图上比较各种拉法，选出最平的一种，再扶正歪字；null 表示不用动 */
     private fun pickPlan(photo: PageFlattener.Image, shape: PageFlattener.Shape?, maxSide: Int, straighten: Boolean): PageFlattener.Plan? {
         val small = PageFlattener.shrink(photo, max(1, max(photo.w, photo.h) / 1100))
+        val plan = flattest(photo, small, shape, maxSide, straighten)
+        if (!straighten) return plan
+        // 行平了，再看字是不是歪的；最后收掉多带进来的旁页和桌面
+        val base = plan ?: PageFlattener.identity(photo)
+        val look = PageFlattener.preview(small, photo, base)
+        val lines = PageFlattener.textLines(look)
+        val shear = PageShear.estimate(look, lines)
+        trace?.invoke("字的歪斜 ${shear?.let { f -> (0..4).joinToString { "%.3f".format(f.at(0.2f, it / 4f)) } } ?: "正"}")
+        val upright = if (shear != null) PageShear.plan(base, shear) else plan
+        if (shape == null) return upright
+        val cut = SideTrim.find(if (shear != null) PageFlattener.preview(small, photo, upright!!) else look, lines, shear) ?: return upright
+        trace?.invoke("收边 $cut")
+        return SideTrim.plan(upright ?: base, cut)
+    }
+
+    private fun flattest(photo: PageFlattener.Image, small: PageFlattener.Image, shape: PageFlattener.Shape?, maxSide: Int, straighten: Boolean): PageFlattener.Plan? {
 
         /** 方案 + 叠加文字行拉直之后的起伏 */
         class Try(base: PageFlattener.Plan) {

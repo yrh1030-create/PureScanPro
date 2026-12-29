@@ -45,7 +45,7 @@ class FileStore(context: Context) {
 
 /** 导入 Word / Excel / PDF 时自动套用的效果 */
 enum class ImportStyle(val label: String, val desc: String) {
-    COLOR_SCAN("彩色扫描件", "像真的扫出来的一样，保留红章和彩色"),
+    COLOR_SCAN("彩色扫描件", "白纸清清楚楚，图片、红章的颜色都保留"),
     BW_SCAN("黑白扫描件", "像黑白扫描仪扫出来的，省墨"),
     PLAIN("保持原样", "只转成页面，不加扫描效果"),
 }

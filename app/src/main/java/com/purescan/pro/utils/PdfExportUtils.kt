@@ -22,7 +22,7 @@ import kotlin.math.min
 /** PDF 压缩档位 */
 enum class PdfQuality(val label: String, val maxSide: Int, val jpegQuality: Int) {
     HIGH("高清原图", 3000, 92),
-    STANDARD("标准清晰（推荐）", 2000, 80),
+    STANDARD("标准清晰（推荐）", 2400, 82),
     COMPACT("极速压缩（适配微信发送）", 1400, 55),
 }
 

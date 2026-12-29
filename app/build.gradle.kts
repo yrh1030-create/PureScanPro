@@ -13,8 +13,8 @@ android {
         applicationId = "com.purescan.pro"
         minSdk = 24
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.4.0"
+        versionCode = 6
+        versionName = "1.5.0"
         vectorDrawables { useSupportLibrary = true }
         // 只打包主流手机 CPU 架构，显著减小 APK 体积（OpenCV / ML Kit 都带有 so 库）
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
@@ -55,7 +55,7 @@ android {
                 it.maxParallelForks = 4
                 it.setForkEvery(1) // OpenCV 动态库在同一个进程里只能加载一次
                 it.systemProperty("robolectric.graphicsMode", "NATIVE")
-                for (k in listOf("scan.samples", "scan.only", "scan.real", "scan.speed", "scan.split")) System.getProperty(k)?.let { d -> it.systemProperty(k, d) }
+                for (k in listOf("scan.samples", "scan.only", "scan.real", "scan.speed", "scan.split", "scan.word", "scan.pics")) System.getProperty(k)?.let { d -> it.systemProperty(k, d) }
             }
         }
     }

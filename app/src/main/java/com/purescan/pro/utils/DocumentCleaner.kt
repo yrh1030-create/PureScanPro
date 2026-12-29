@@ -30,12 +30,14 @@ object DocumentCleaner {
         val sw = small.w
         val sh = small.h
         val light = Light.estimate(small)
-        val wipe = if (trimEdges) marginMask(small, light) else BooleanArray(sw * sh)
+        val hard = BooleanArray(sw * sh)
+        val wipe = if (trimEdges) marginMask(small, light, hard) else hard
 
         val rad = max(1, f / 2)
         val pad = rad * 3 + 2
         val grain = measureGrain(img, light, sw, sh, f, rad)
         val solid = strokeMask(small, light, grain)
+        val gain = evenInk(small, light, solid)
 
         val curve = IntArray(256) { v ->
             when {
@@ -65,11 +67,11 @@ object DocumentCleaner {
                 val o = y * w + x
                 val k = min(sh - 1, y / f) * sw + min(sw - 1, x / f)
                 val colored = sc[p] >= 26 && chroma[p] >= 20 && sl[p] < 238
-                if ((wipe[k] || !solid[k]) && !colored) { out[o] = PixelOps.gray(255); continue }
+                if (hard[k] || (wipe[k] || !solid[k]) && !colored) { out[o] = PixelOps.gray(255); continue }
                 // 离纸面亮度多远才算笔画：看这张照片的颗粒有多重，阴影里颗粒被放大，标准也跟着放宽
                 val ink = ((grain.limit(light, k) - support[p]) / 12f).coerceIn(0f, 1f)
                 out[o] = when {
-                    mode == Mode.BW -> PixelOps.gray(if (ink > 0.4f && lum[p] < 180) 0 else 255)
+                    mode == Mode.BW -> PixelOps.gray(if (ink > 0.4f && 255 - (255 - lum[p]) * gain[k] < 180) 0 else 255)
                     colored -> {
                         val c = rgb[p]
                         val l = lum[p]
@@ -78,7 +80,7 @@ object DocumentCleaner {
                     }
                     ink == 0f -> PixelOps.gray(255)
                     // 笔画内部用轻微平滑过的值，去掉高感光噪点造成的毛边
-                    else -> PixelOps.gray(255 - ((255 - curve[(lum[p] * 3 + sl[p]) / 4]) * ink).roundToInt())
+                    else -> PixelOps.gray(255 - min(255f, (255 - curve[(lum[p] * 3 + sl[p]) / 4]) * ink * gain[k]).roundToInt())
                 }
             }
         }
@@ -195,6 +197,61 @@ object DocumentCleaner {
         return PixelOps.dilate(BooleanArray(n) { labels[it] > 0 && keep[labels[it] - 1] }, w, h, 1)
     }
 
+    /**
+     * 同一页上有的地方字黑、有的地方字发灰（那里离镜头远、有点虚，或者反光）：把发灰的地方补到和整页差不多深。
+     * 只看一大片（约三厘米）的平均深浅，所以加粗的标题、个别浅字仍然看得出差别。
+     */
+    private fun evenInk(img: PageFlattener.Image, light: Light, solid: BooleanArray): FloatArray {
+        val w = img.w
+        val h = img.h
+        val q = 40
+        val cw = (w + q - 1) / q
+        val ch = (h + q - 1) / q
+        val depth = FloatArray(cw * ch)
+        val hist = IntArray(256)
+        for (j in 0 until ch) for (i in 0 until cw) {
+            hist.fill(0)
+            var n = 0
+            for (y in j * q until min(h, j * q + q)) for (x in i * q until min(w, i * q + q)) {
+                val k = y * w + x
+                if (!solid[k]) continue
+                val c = img.px[k]
+                if (max(PixelOps.red(c), max(PixelOps.green(c), PixelOps.blue(c))) - min(PixelOps.red(c), min(PixelOps.green(c), PixelOps.blue(c))) > 60) continue
+                val v = 255 - min(255, (PixelOps.lumOf(c) * 255f / light.shade[k]).toInt())
+                if (v > 14) { hist[v]++; n++ }
+            }
+            if (n < 60) continue
+            var left = n / 5
+            for (v in 255 downTo 0) { left -= hist[v]; if (left <= 0) { depth[j * cw + i] = v.toFloat(); break } }
+        }
+        val known = depth.filter { it > 0f }.sorted()
+        if (known.size < 6) return FloatArray(w * h) { 1f }
+        val usual = known[known.size * 6 / 10]
+        val soft = FloatArray(cw * ch) { k ->
+            var s = 0f
+            var n = 0f
+            for (dj in -1..1) for (di in -1..1) {
+                val i = k % cw + di
+                val j = k / cw + dj
+                if (i < 0 || j < 0 || i >= cw || j >= ch) continue
+                val d = depth[j * cw + i]
+                if (d > 0f) { val wt = if (di == 0 && dj == 0) 2f else 1f; s += d * wt; n += wt }
+            }
+            if (n == 0f) 1f else (usual / (s / n)).coerceIn(1f, 1.7f)
+        }
+        return FloatArray(w * h) { k ->
+            val fx = (((k % w) + 0.5f) / q - 0.5f).coerceIn(0f, cw - 1.001f)
+            val fy = (((k / w) + 0.5f) / q - 0.5f).coerceIn(0f, ch - 1.001f)
+            val i = fx.toInt()
+            val j = fy.toInt()
+            val i1 = min(cw - 1, i + 1)
+            val j1 = min(ch - 1, j + 1)
+            val a = soft[j * cw + i] + (soft[j * cw + i1] - soft[j * cw + i]) * (fx - i)
+            val b = soft[j1 * cw + i] + (soft[j1 * cw + i1] - soft[j1 * cw + i]) * (fx - i)
+            a + (b - a) * (fy - j)
+        }
+    }
+
     // ------------------------------------------------------------------
     // 光照
     // ------------------------------------------------------------------
@@ -259,14 +316,21 @@ object DocumentCleaner {
     // 清边
     // ------------------------------------------------------------------
 
-    /** 可以整块擦白的边缘区域（小图坐标）；彩色印章由调用方另外保护 */
-    private fun marginMask(img: PageFlattener.Image, light: Light): BooleanArray {
+    /**
+     * 可以整块擦白的边缘区域（小图坐标）；彩色印章由调用方另外保护。
+     * @param hard 写入确定不是纸的地方（桌面、手指、旁边的东西），连颜色一起擦掉
+     */
+    private fun marginMask(img: PageFlattener.Image, light: Light, hard: BooleanArray): BooleanArray {
         val w = img.w
         val h = img.h
         val n = w * h
         val norm = IntArray(n) { val c = img.px[it]; min(255, (PixelOps.lumOf(c) * 255f / light.shade[it]).toInt()) }
         val soft = PixelOps.boxBlur(norm, w, h, 1)
-        val ink = BooleanArray(n) { soft[it] < 185 }
+        val outside = SideTrim.outside(img)
+        val seen = outside?.let { o -> BooleanArray(n) { o.at(it % w, it / w) } }
+        // 手指、桌面先摘出去：它们和旁边的字连成一片时，字会被一起擦掉
+        val near = seen?.let { PixelOps.dilate(it, w, h, 5) }
+        val ink = BooleanArray(n) { soft[it] < 185 && near?.get(it) != true }
 
         // 文字块：横向或纵向能连成一串的小笔画。边缘的长竖线、订书钉连不成行
         val text = BooleanArray(n)
@@ -285,6 +349,9 @@ object DocumentCleaner {
             keep[i] = when {
                 c.width >= line * 1.8f && c.height <= line * 2.2f && density in 0.06f..0.75f -> !touches || c.width > line * 4
                 c.width > w * 0.35f && c.height > h * 0.05f -> true // 表格、整段连在一起的文字
+                // 表格的一条竖线连着一整列字，或者几行挨得近的字；只在最外侧的不算，那多半是旁边一页
+                c.width >= line * 1.8f && c.height > line * 2.2f && density in 0.02f..0.6f &&
+                    c.maxX > w * 0.12f && c.minX < w * 0.88f -> !touches
                 // 单个字、页码
                 // 页边的手写批注、签字：成团而不是细长一条，也不贴着纸边
                 c.width >= line * 0.8f && c.height >= line * 0.8f && density in 0.05f..0.6f &&
@@ -293,14 +360,31 @@ object DocumentCleaner {
                 else -> false
             }
         }
+        // 和已认出的文字在同一行、紧挨着的，也是这一行的字。阴影里的字又黑又密，单看会被当成脏东西，一擦就缺几个字
+        repeat(3) {
+            comps.forEachIndexed { i, c ->
+                if (keep[i] || c.height > line * 2.2f || c.height < line * 0.4f || c.width > w / 3) return@forEachIndexed
+                // 行首、行尾单独的逗号句号：个头小，落在行的下沿，旁边哪怕只有一两个字也算
+                val dot = c.height < line * 0.9f && c.width < line * 1.2f
+                keep[i] = comps.indices.any { k ->
+                    val o = comps[k]
+                    if (!keep[k] || k == i || o.height > line * 2.2f) return@any false
+                    val overlap = min(o.maxY + (if (dot) line * 0.3f else 0f), c.maxY.toFloat()) - max(o.minY, c.minY)
+                    val apart = max(o.minX - c.maxX, c.minX - o.maxX)
+                    overlap > min(o.height, c.height) * 0.6f &&
+                        (o.width >= line * 1.8f && apart < line * 3 || dot && o.width >= line * 1.2f && apart < line * 1.5f)
+                }
+            }
+        }
         for (i in 0 until n) if (labels[i] > 0 && keep[labels[i] - 1]) text[i] = true
         val guard = PixelOps.dilate(text, w, h, 7)
         // 印章整块保护：章上的小字、编号颜色淡，单看一个像素像阴影
-        val stamp = stampMask(img, light)
+        val rim = BooleanArray(n)
+        val stamp = stampMask(img, light, rim)
         for (i in 0 until n) if (stamp[i]) guard[i] = true
 
         // 从四边往里，沿着“比纸暗”的区域蔓延；遇到文字停下
-        val dark = PixelOps.dilate(BooleanArray(n) { light.shade[it] < light.paper[it] * 0.93f || ink[it] }, w, h, 2)
+        val dark = PixelOps.dilate(BooleanArray(n) { light.shade[it] < light.paper[it] * 0.93f || soft[it] < 185 }, w, h, 2)
         val wipe = BooleanArray(n)
         val stack = IntArray(n)
         var sp = 0
@@ -343,6 +427,26 @@ object DocumentCleaner {
                 if (!guard[y * w + x]) wipe[y * w + x] = true
             }
         }
+        if (seen != null) {
+            for (right in listOf(false, true)) {
+                // 纸边以外整条都不要，哪怕那里是白的、只有零碎的点
+                val d = outside!!.margin(right) ?: continue
+                // 里面有好几处字：那就不是页边，宁可留着
+                val words = comps.indices.count { k ->
+                    val c = comps[k]
+                    val at = d[min(outside.ch - 1, (c.minY + c.maxY) / 2 / SideTrim.CELL)]
+                    keep[k] && if (right) c.minX > w - 1 - at else c.maxX < at
+                }
+                if (words > 3) continue
+                for (y in 0 until h) for (e in 0 until min(w / 3, d[min(outside.ch - 1, y / SideTrim.CELL)])) {
+                    val k = y * w + if (right) w - 1 - e else e
+                    if (!text[k]) seen[k] = true
+                }
+            }
+            val grown = PixelOps.dilate(seen, w, h, 11)
+            for (i in 0 until n) if (grown[i] && !text[i]) hard[i] = true
+        }
+        for (i in 0 until n) if (rim[i]) hard[i] = true
         return wipe
     }
 
@@ -362,7 +466,8 @@ object DocumentCleaner {
         }
     }
 
-    private fun stampMask(img: PageFlattener.Image, light: Light): BooleanArray {
+    /** @param rim 写入紧贴图边的彩色细条：那是没裁净的桌面，不是印章 */
+    private fun stampMask(img: PageFlattener.Image, light: Light, rim: BooleanArray): BooleanArray {
         val w = img.w
         val h = img.h
         val chroma = IntArray(w * h) {
@@ -377,7 +482,22 @@ object DocumentCleaner {
         val mask = BooleanArray(w * h) { soft[it] >= 48 }
         val labels = IntArray(w * h)
         val comps = HandwritingRemovalUtils.labelComponents(mask, w, h, labels)
-        for (i in mask.indices) if (mask[i] && comps[labels[i] - 1].count < 30) mask[i] = false
+        val bx = w * 3 / 100
+        val by = h * 3 / 100
+        val edge = BooleanArray(comps.size) { val c = comps[it]; c.maxX < bx || c.minX > w - bx || c.maxY < by || c.minY > h - by }
+        // 边上一整块实心的颜色是桌上的东西；骑缝章、签字都是线条，中间有很多白
+        for (k in comps.indices) {
+            val c = comps[k]
+            val side = c.maxX < w * 0.12f || c.minX > w * 0.88f
+            if (side && c.count > w * h * 0.0012f && c.count > c.width * c.height * 0.72f && c.width > w * 0.02f) edge[k] = true
+        }
+        for (i in mask.indices) if (mask[i]) {
+            val c = labels[i] - 1
+            if (edge[c]) rim[i] = true
+            if (edge[c] || comps[c].count < 30) mask[i] = false
+        }
+        val wide = PixelOps.dilate(rim, w, h, 4)
+        for (i in rim.indices) rim[i] = wide[i]
         return PixelOps.dilate(mask, w, h, 16)
     }
 }

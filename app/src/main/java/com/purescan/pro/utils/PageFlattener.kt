@@ -327,8 +327,9 @@ object PageFlattener {
         return Plan(size.w, size.h) { x, y, out ->
             val fx = (x + 0.5f) / size.w * (dw - 1)
             val fy = (y + 0.5f) / size.h * (dh - 1)
-            val i = min(dw - 2, fx.toInt())
-            val j = min(dh - 2, fy.toInt())
+            // 扶正歪字时会问到页面外一点点的位置，按直线外推
+            val i = fx.toInt().coerceIn(0, dw - 2)
+            val j = fy.toInt().coerceIn(0, dh - 2)
             val ax = fx - i
             val ay = fy - j
             val k = j * dw + i
@@ -478,7 +479,7 @@ object PageFlattener {
         }
     }
 
-    internal class TextLine(val xs: FloatArray, val ys: FloatArray)
+    internal class TextLine(val xs: FloatArray, val ys: FloatArray, /** 字高，占页高的比例 */ val thick: Float = 0.012f)
 
     /**
      * 文字行（含表格横线）有多不平：各行上下起伏的平均值，占页高的比例；行太少时返回 null。
@@ -666,7 +667,8 @@ object PageFlattener {
             if (thickSum / xs.size > h * 0.05f) return@forEachIndexed
             lines += TextLine(
                 FloatArray(xs.size) { xs[it] / w },
-                medianSmooth(ys).let { m -> FloatArray(m.size) { m[it] / h } }
+                medianSmooth(ys).let { m -> FloatArray(m.size) { m[it] / h } },
+                thickSum / xs.size / h,
             )
         }
         return lines
@@ -799,7 +801,7 @@ object PageFlattener {
     }
 
     private const val OUTSIDE = -1e5f
-    private val BLANK = PixelOps.gray(250)
+    internal val BLANK = PixelOps.gray(250)
 
     /** 照片外面当作白纸 */
     private fun inPhoto(s: Image, x: Float, y: Float) = x >= -2f && y >= -2f && x <= s.w + 1f && y <= s.h + 1f

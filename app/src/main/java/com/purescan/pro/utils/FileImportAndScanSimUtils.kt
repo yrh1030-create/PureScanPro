@@ -1,26 +1,16 @@
 package com.purescan.pro.utils
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import android.util.Xml
-import android.view.View
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
-import org.json.JSONObject
-import org.json.JSONTokener
 import org.xmlpull.v1.XmlPullParser
 import java.io.BufferedInputStream
 import java.io.File
@@ -34,10 +24,8 @@ import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
-import kotlin.coroutines.resume
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -46,9 +34,9 @@ import kotlin.math.roundToLong
 /**
  * 外部文件导入与“仿真扫描件”渲染：
  *  - .zip：安全解压（Zip Slip 路径穿越校验 + 压缩炸弹限制 + GBK 文件名兼容），递归展开，自然排序，过滤 __MACOSX 等垃圾；
- *  - .docx：ZipFile + XmlPullParser 解析段落 / 表格 / 内嵌图片 -> A4 排版 HTML；
+ *  - .docx：见 [DocxToHtml]；
  *  - .xlsx：解析多 Sheet、共享字符串、合并单元格、边框/加粗/对齐/日期格式 -> HTML 表格；
- *  - HTML -> 离屏 WebView 按 A4 智能分页截取高清 Bitmap；
+ *  - 分页和画成图：见 [PagedHtml]；
  *  - .pdf：PdfRenderer 逐页渲染。
  * 仿真扫描滤镜本身在 [ImageFilterUtils.simulateScan]，由页面渲染流水线统一施加。
  */
@@ -62,20 +50,12 @@ object FileImportAndScanSimUtils {
 
     data class CollectResult(val items: List<ImportItem>, val skipped: List<String>)
 
-    /** 页边距（CSS px，1 CSS px = 1/96 英寸） */
-    data class Margins(val top: Float, val right: Float, val bottom: Float, val left: Float)
-
-    data class HtmlDoc(val html: String, val landscape: Boolean, val margins: Margins)
-
     /** 导入页面的渲染分辨率：A4 @200dpi */
-    const val PAGE_PX_SHORT = 1654
     const val PAGE_PX_LONG = 2339
 
     private const val MAX_ZIP_TOTAL_BYTES = 1024L * 1024 * 1024
     private const val MAX_ZIP_ENTRIES = 3000
     private const val MAX_ZIP_DEPTH = 3
-    private const val MAX_HTML_PAGES = 400
-    private const val PB_TOKEN = "\u0000PB\u0000"
 
     private val IMAGE_EXT = setOf("jpg", "jpeg", "png", "webp", "bmp", "gif", "heic", "heif")
 
@@ -112,7 +92,7 @@ object FileImportAndScanSimUtils {
                 val files = safeUnzip(file, dir, skipped)
                 for ((rel, f) in files) expand(f, rel.substringAfterLast('/'), workDir, depth + 1, out, skipped)
             }
-            Kind.UNSUPPORTED -> skipped += "$name（不支持的格式，旧版 .doc/.xls 请先另存为 .docx/.xlsx）"
+            Kind.UNSUPPORTED -> skipped += "$name（不支持的格式，旧版 .doc/.xls 请在 WPS 里另存为 .docx/.xlsx 或 PDF 再导入）"
             else -> out += ImportItem(file, name, kind)
         }
     }
@@ -351,306 +331,14 @@ object FileImportAndScanSimUtils {
         return sb.toString()
     }
 
-    private fun wrapHtml(body: String, css: String) =
-        "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>$css</style></head><body>$body</body></html>"
-
     // =====================================================================
-    // DOCX -> HTML
-    // =====================================================================
-
-    private const val DOCX_CSS = """
-        html,body{margin:0;padding:0;background:#fff;}
-        body{font-family:"Times New Roman","SimSun","Songti SC","Noto Serif CJK SC",serif;font-size:10.5pt;line-height:1.5;color:#000;}
-        p,h1,h2,h3,h4,h5,h6{margin:0 0 3pt 0;white-space:pre-wrap;word-wrap:break-word;min-height:1.2em;}
-        h1{font-size:18pt;} h2{font-size:15pt;} h3{font-size:13pt;} h4,h5,h6{font-size:11pt;}
-        table{border-collapse:collapse;width:100%;max-width:100%;margin:3pt 0;}
-        td{border:1px solid #000;padding:2pt 4pt;vertical-align:top;word-break:break-all;}
-        table.nb td{border:none;}
-        td p{margin:0;}
-        img{max-width:100%;height:auto;}
-        .pb{height:0;margin:0;padding:0;}
-    """
-
-    private class Para {
-        val sb = StringBuilder()
-        var align: String? = null
-        var style: String? = null
-        var list = false
-        var breakBefore = false
-        var indent = 0f
-        var firstLine = 0f
-        var firstLineEm = 0f
-    }
-
-    private class Run {
-        var bold = false
-        var italic = false
-        var underline = false
-        var strike = false
-        var sizePt = 0f
-        var color: String? = null
-        var vert: String? = null
-
-        fun css(): String {
-            val s = StringBuilder()
-            if (bold) s.append("font-weight:bold;")
-            if (italic) s.append("font-style:italic;")
-            if (underline || strike) {
-                s.append("text-decoration:")
-                if (underline) s.append("underline ")
-                if (strike) s.append("line-through")
-                s.append(";")
-            }
-            if (sizePt > 0f) s.append("font-size:${sizePt}pt;")
-            color?.let { s.append("color:#$it;") }
-            return s.toString()
-        }
-    }
-
-    private class Cell {
-        var opened = false
-        var span = 1
-        var vmerge: String? = null
-        var shade: String? = null
-    }
-
-    private class Table {
-        var opened = false
-        var noneBorders = 0
-    }
-
-    private fun isOn(p: XmlPullParser): Boolean {
-        val v = p.attr("w:val") ?: return true
-        return v != "0" && v != "false" && v != "off" && v != "none"
-    }
-
-    private fun headingLevel(style: String?): Int {
-        val s = style?.lowercase(Locale.ROOT) ?: return 0
-        if (s == "title") return 1
-        Regex("heading\\s*(\\d)").find(s)?.let { return it.groupValues[1].toInt() }
-        if (s.matches(Regex("[1-6]"))) return s.toInt()
-        return 0
-    }
-
-    private fun renderPara(p: Para): String {
-        val level = headingLevel(p.style)
-        val tag = if (level in 1..6) "h$level" else "p"
-        val st = StringBuilder()
-        when (p.align) {
-            "center" -> st.append("text-align:center;")
-            "right", "end" -> st.append("text-align:right;")
-            "both", "distribute" -> st.append("text-align:justify;")
-        }
-        if (p.indent > 0f) st.append("margin-left:${p.indent.roundToInt()}px;")
-        if (p.firstLineEm > 0f) st.append("text-indent:${p.firstLineEm}em;")
-        else if (p.firstLine > 0f) st.append("text-indent:${p.firstLine.roundToInt()}px;")
-        val open = "<$tag" + (if (st.isNotEmpty()) " style=\"$st\"" else "") + ">"
-        val close = "</$tag>"
-        var content = p.sb.toString()
-        if (p.list) content = "• $content"
-        content = content.replace(PB_TOKEN, "$close<div class=\"pb\"></div>$open")
-        val pre = if (p.breakBefore) "<div class=\"pb\"></div>" else ""
-        return pre + open + content + close
-    }
-
-    fun docxToHtml(docx: File, mediaDir: File): HtmlDoc {
-        mediaDir.mkdirs()
-        ZipFile(docx).use { zip ->
-            val rels = readRels(zip, "word/_rels/document.xml.rels")
-            val entry = zip.getEntry("word/document.xml") ?: throw IOException("不是有效的 Word(.docx) 文档")
-            val body = StringBuilder()
-            var landscape = false
-            var margins = Margins(96f, 120f, 96f, 120f)
-            val paras = ArrayList<Para>()
-            val runs = ArrayList<Run>()
-            val cells = ArrayList<Cell>()
-            val tables = ArrayList<Table>()
-            var inPPr = 0
-            var inRPr = 0
-            var inTcPr = 0
-            var inTblBorders = false
-            var extW = 0f
-            val extracted = HashMap<String, String>()
-
-            fun ensureCell() {
-                val c = cells.lastOrNull() ?: return
-                if (c.opened) return
-                c.opened = true
-                body.append("<td")
-                if (c.span > 1) body.append(" colspan=\"").append(c.span).append('"')
-                val st = StringBuilder()
-                when (c.vmerge) {
-                    "restart" -> st.append("border-bottom:none;")
-                    "continue" -> st.append("border-top:none;border-bottom:none;")
-                }
-                c.shade?.let { st.append("background:#").append(it).append(';') }
-                if (st.isNotEmpty()) body.append(" style=\"").append(st).append('"')
-                body.append('>')
-            }
-
-            fun openTable() {
-                val t = tables.lastOrNull() ?: return
-                if (!t.opened) {
-                    t.opened = true
-                    body.append(if (t.noneBorders >= 4) "<table class=\"nb\">" else "<table>")
-                }
-            }
-
-            fun sink(): StringBuilder = paras.lastOrNull()?.sb ?: body
-
-            fun imgTag(rid: String?, widthPx: Float): String {
-                val t = rid?.let { rels[it] } ?: return ""
-                val path = resolvePath("word", t)
-                val ext = path.substringAfterLast('.', "").lowercase(Locale.ROOT)
-                if (ext !in setOf("png", "jpg", "jpeg", "gif", "bmp", "webp")) return ""
-                val local = extracted[path] ?: run {
-                    val e = zip.getEntry(path) ?: return ""
-                    val f = File(mediaDir, "img_${extracted.size}.$ext")
-                    zip.getInputStream(e).use { i -> FileOutputStream(f).use { i.copyTo(it) } }
-                    extracted[path] = f.absolutePath
-                    f.absolutePath
-                }
-                val ws = if (widthPx > 1f) "width:${widthPx.roundToInt()}px;" else ""
-                return "<img src=\"file://$local\" style=\"$ws\"/>"
-            }
-
-            fun appendText(txt: String) {
-                val r = runs.lastOrNull()
-                var s = esc(txt)
-                val css = r?.css().orEmpty()
-                if (css.isNotEmpty()) s = "<span style=\"$css\">$s</span>"
-                when (r?.vert) {
-                    "superscript" -> s = "<sup>$s</sup>"
-                    "subscript" -> s = "<sub>$s</sub>"
-                }
-                sink().append(s)
-            }
-
-            val p = newParser()
-            zip.getInputStream(entry).use { ins ->
-                p.setInput(ins, "UTF-8")
-                var ev = p.eventType
-                while (ev != XmlPullParser.END_DOCUMENT) {
-                    if (ev == XmlPullParser.START_TAG) {
-                        val runProp = inRPr > 0 && inPPr == 0
-                        when (p.name) {
-                            "mc:Fallback" -> skipSubtree(p) // 避免文本框 / 图片重复渲染
-                            "w:p" -> {
-                                ensureCell()
-                                paras += Para()
-                            }
-                            "w:pPr" -> inPPr++
-                            "w:rPr" -> inRPr++
-                            "w:tcPr" -> inTcPr++
-                            "w:jc" -> if (inPPr > 0) paras.lastOrNull()?.align = p.attr("w:val")
-                            "w:pStyle" -> if (inPPr > 0) paras.lastOrNull()?.style = p.attr("w:val")
-                            "w:numPr" -> if (inPPr > 0) paras.lastOrNull()?.list = true
-                            "w:pageBreakBefore" -> if (inPPr > 0 && isOn(p)) paras.lastOrNull()?.breakBefore = true
-                            "w:ind" -> if (inPPr > 0) paras.lastOrNull()?.let { para ->
-                                (p.attr("w:left") ?: p.attr("w:start"))?.toFloatOrNull()?.let { para.indent = it / 15f }
-                                p.attr("w:firstLine")?.toFloatOrNull()?.let { para.firstLine = it / 15f }
-                                p.attr("w:firstLineChars")?.toFloatOrNull()?.let { para.firstLineEm = it / 100f }
-                            }
-                            "w:r" -> runs += Run()
-                            "w:b" -> if (runProp) runs.lastOrNull()?.bold = isOn(p)
-                            "w:i" -> if (runProp) runs.lastOrNull()?.italic = isOn(p)
-                            "w:u" -> if (runProp) runs.lastOrNull()?.underline = p.attr("w:val") != "none"
-                            "w:strike", "w:dstrike" -> if (runProp) runs.lastOrNull()?.strike = isOn(p)
-                            "w:sz" -> if (runProp) p.attr("w:val")?.toFloatOrNull()?.let { runs.lastOrNull()?.sizePt = it / 2f }
-                            "w:color" -> if (runProp) {
-                                val c = p.attr("w:val")
-                                if (c != null && c != "auto" && c.matches(Regex("[0-9A-Fa-f]{6}"))) runs.lastOrNull()?.color = c
-                            }
-                            "w:vertAlign" -> if (runProp) runs.lastOrNull()?.vert = p.attr("w:val")
-                            "w:t" -> if (inPPr == 0) appendText(p.nextText() ?: "")
-                            "w:tab" -> if (inPPr == 0 && runs.isNotEmpty()) sink().append("　　")
-                            "w:br" -> if (runs.isNotEmpty()) {
-                                if (p.attr("w:type") == "page") sink().append(PB_TOKEN) else sink().append("<br/>")
-                            }
-                            "w:cr" -> if (runs.isNotEmpty()) sink().append("<br/>")
-                            "wp:extent" -> extW = (p.attr("cx")?.toFloatOrNull() ?: 0f) / 9525f
-                            "a:blip" -> sink().append(imgTag(p.attr("r:embed"), extW))
-                            "v:imagedata" -> sink().append(imgTag(p.attr("r:id"), 0f))
-                            "w:tbl" -> {
-                                ensureCell()
-                                tables += Table()
-                            }
-                            "w:tblBorders" -> inTblBorders = true
-                            "w:top", "w:left", "w:bottom", "w:right", "w:start", "w:end", "w:insideH", "w:insideV" ->
-                                if (inTblBorders) {
-                                    val v = p.attr("w:val")
-                                    if (v == "none" || v == "nil") tables.lastOrNull()?.let { it.noneBorders++ }
-                                }
-                            "w:tr" -> {
-                                openTable()
-                                body.append("<tr>")
-                            }
-                            "w:tc" -> cells += Cell()
-                            "w:gridSpan" -> if (inTcPr > 0) cells.lastOrNull()?.span = p.attr("w:val")?.toIntOrNull() ?: 1
-                            "w:vMerge" -> if (inTcPr > 0) cells.lastOrNull()?.vmerge = p.attr("w:val") ?: "continue"
-                            "w:shd" -> if (inTcPr > 0) {
-                                val f = p.attr("w:fill")
-                                if (f != null && f.matches(Regex("[0-9A-Fa-f]{6}")) && !f.equals("FFFFFF", true)) cells.lastOrNull()?.shade = f
-                            }
-                            "w:pgSz" -> {
-                                val pw = p.attr("w:w")?.toFloatOrNull()
-                                val ph = p.attr("w:h")?.toFloatOrNull()
-                                landscape = p.attr("w:orient") == "landscape" || (pw != null && ph != null && pw > ph)
-                            }
-                            "w:pgMar" -> {
-                                fun tw(n: String, def: Float) = ((p.attr(n)?.toFloatOrNull() ?: (def * 15f)) / 15f).coerceIn(20f, 200f)
-                                margins = Margins(tw("w:top", 96f), tw("w:right", 120f), tw("w:bottom", 96f), tw("w:left", 120f))
-                            }
-                        }
-                    } else if (ev == XmlPullParser.END_TAG) {
-                        when (p.name) {
-                            "w:p" -> if (paras.isNotEmpty()) {
-                                val para = paras.removeAt(paras.size - 1)
-                                val html = renderPara(para)
-                                val parent = paras.lastOrNull()
-                                if (parent != null) parent.sb.append("<span style=\"display:block\">").append(html).append("</span>")
-                                else {
-                                    ensureCell()
-                                    body.append(html)
-                                }
-                            }
-                            "w:pPr" -> inPPr--
-                            "w:rPr" -> inRPr--
-                            "w:tcPr" -> {
-                                inTcPr--
-                                ensureCell()
-                            }
-                            "w:r" -> if (runs.isNotEmpty()) runs.removeAt(runs.size - 1)
-                            "w:tc" -> {
-                                ensureCell()
-                                body.append("</td>")
-                                if (cells.isNotEmpty()) cells.removeAt(cells.size - 1)
-                            }
-                            "w:tr" -> body.append("</tr>")
-                            "w:tbl" -> {
-                                openTable()
-                                body.append("</table>")
-                                if (tables.isNotEmpty()) tables.removeAt(tables.size - 1)
-                            }
-                            "w:tblBorders" -> inTblBorders = false
-                        }
-                    }
-                    ev = p.next()
-                }
-            }
-            return HtmlDoc(wrapHtml(body.toString(), DOCX_CSS), landscape, margins)
-        }
-    }
-
-    // =====================================================================
-    // XLSX -> HTML（每个 Sheet 一个 HtmlDoc）
+    // XLSX -> HTML（每个 Sheet 一个 PageHtml）
     // =====================================================================
 
     private const val XLSX_CSS = """
-        html,body{margin:0;padding:0;background:#fff;}
-        body{font-family:"SimSun","Songti SC","Noto Sans CJK SC",sans-serif;font-size:10pt;color:#000;}
+        table{font-family:'SimSun','Songti SC','Noto Sans CJK SC',sans-serif;font-size:11pt;}
         table{border-collapse:collapse;table-layout:fixed;}
-        td{padding:1px 3px;vertical-align:middle;overflow:hidden;word-break:break-all;white-space:pre-wrap;line-height:1.3;}
+        td{padding:0 3px;vertical-align:middle;overflow:hidden;word-break:break-all;white-space:pre-wrap;line-height:1.25;}
         table.grid td{border:1px solid #888;}
     """
 
@@ -659,6 +347,7 @@ object FileImportAndScanSimUtils {
     private class XStyles(
         val xfs: List<Xf>,
         val bold: List<Boolean>,
+        val sizes: List<Float>,
         val fills: List<String?>,
         val borders: List<BooleanArray>,
         val numFmts: Map<Int, String>,
@@ -730,15 +419,17 @@ object FileImportAndScanSimUtils {
     private fun readStyles(zip: ZipFile): XStyles {
         val xfs = ArrayList<Xf>()
         val bold = ArrayList<Boolean>()
+        val sizes = ArrayList<Float>()
         val fills = ArrayList<String?>()
         val borders = ArrayList<BooleanArray>()
         val numFmts = HashMap<Int, String>()
-        val e = zip.getEntry("xl/styles.xml") ?: return XStyles(xfs, bold, fills, borders, numFmts)
+        val e = zip.getEntry("xl/styles.xml") ?: return XStyles(xfs, bold, sizes, fills, borders, numFmts)
         zip.getInputStream(e).use { ins ->
             val p = newParser()
             p.setInput(ins, "UTF-8")
             var section = ""
             var fontBold = false
+            var fontSize = 11f
             var fillColor: String? = null
             var solid = false
             var sides = BooleanArray(4)
@@ -754,7 +445,8 @@ object FileImportAndScanSimUtils {
                             val code = p.attr("formatCode")
                             if (id != null && code != null) numFmts[id] = code
                         }
-                        "font" -> if (section == "fonts") fontBold = false
+                        "font" -> if (section == "fonts") { fontBold = false; fontSize = 11f }
+                        "sz" -> if (section == "fonts") fontSize = p.attr("val")?.toFloatOrNull() ?: 11f
                         "b" -> if (section == "fonts") fontBold = isOnPlain(p)
                         "fill" -> if (section == "fills") { fillColor = null; solid = false }
                         "patternFill" -> if (section == "fills") solid = p.attr("patternType") == "solid"
@@ -780,7 +472,7 @@ object FileImportAndScanSimUtils {
                     }
                 } else if (ev == XmlPullParser.END_TAG) {
                     when (val n = p.name) {
-                        "font" -> if (section == "fonts") bold += fontBold
+                        "font" -> if (section == "fonts") { bold += fontBold; sizes += fontSize }
                         "fill" -> if (section == "fills") fills += if (solid) fillColor else null
                         "border" -> if (section == "borders") borders += sides
                         "xf" -> if (section == "cellXfs") {
@@ -793,7 +485,7 @@ object FileImportAndScanSimUtils {
                 ev = p.next()
             }
         }
-        return XStyles(xfs, bold, fills, borders, numFmts)
+        return XStyles(xfs, bold, sizes, fills, borders, numFmts)
     }
 
     private fun isOnPlain(p: XmlPullParser): Boolean {
@@ -952,7 +644,7 @@ object FileImportAndScanSimUtils {
         return XSheet(cells, maxRow, maxCol, merges, colWidths, rowHeights)
     }
 
-    fun xlsxToHtml(file: File): List<HtmlDoc> {
+    fun xlsxToHtml(file: File): List<PageHtml> {
         ZipFile(file).use { zip ->
             val sheets = ArrayList<Triple<String, String, Boolean>>()
             zip.getEntry("xl/workbook.xml")?.let { e ->
@@ -972,7 +664,7 @@ object FileImportAndScanSimUtils {
             val rels = readRels(zip, "xl/_rels/workbook.xml.rels")
             val shared = readSharedStrings(zip)
             val styles = readStyles(zip)
-            val out = ArrayList<HtmlDoc>()
+            val out = ArrayList<PageHtml>()
             for ((_, rid, hidden) in sheets) {
                 if (hidden) continue
                 val target = rels[rid] ?: continue
@@ -985,14 +677,16 @@ object FileImportAndScanSimUtils {
         }
     }
 
-    private fun sheetToHtml(sheet: XSheet, styles: XStyles): HtmlDoc {
+    private fun sheetToHtml(sheet: XSheet, styles: XStyles): PageHtml {
         val cols = sheet.maxCol + 1
         val widthsPx = FloatArray(cols) { c -> ((sheet.colWidths[c] ?: 8.43f) * 7f + 5f).coerceAtLeast(0f) }
         val total = widthsPx.sum().coerceAtLeast(1f)
         val margin = 48f
         val portraitContent = 794f - margin * 2
-        val landscape = total > portraitContent * 1.05f
+        val landscape = total > portraitContent * 1.25f
         val contentW = (if (landscape) 1123f else 794f) - margin * 2
+        // 比纸宽的表整张等比缩小，字也跟着变小，不会挤成一团
+        val zoom = min(1f, contentW / total).coerceAtLeast(0.45f)
 
         val spans = HashMap<Long, IntArray>()
         val covered = HashSet<Long>()
@@ -1004,7 +698,7 @@ object FileImportAndScanSimUtils {
         }
         val anyBorder = sheet.cells.values.any { styles.hasBorder(it.style) }
         val sb = StringBuilder()
-        val tableW = if (total > contentW) "100%" else "${total.roundToInt()}px"
+        val tableW = "${min(contentW, total).roundToInt()}px"
         sb.append("<table class=\"").append(if (anyBorder) "" else "grid").append("\" style=\"width:").append(tableW).append("\">")
         sb.append("<colgroup>")
         for (c in 0 until cols) {
@@ -1014,7 +708,7 @@ object FileImportAndScanSimUtils {
         for (r in 0..sheet.maxRow) {
             val ht = sheet.rowHeights[r]
             sb.append("<tr")
-            if (ht != null) sb.append(" style=\"height:").append((ht * 4f / 3f).roundToInt()).append("px\"")
+            if (ht != null) sb.append(" style=\"height:").append((ht * 4f / 3f * zoom).roundToInt()).append("px\"")
             sb.append('>')
             for (c in 0 until cols) {
                 val k = key(r, c)
@@ -1030,6 +724,8 @@ object FileImportAndScanSimUtils {
                     val xf = styles.xf(cell.style)
                     if (xf != null) {
                         if (styles.bold.getOrNull(xf.fontId) == true) st.append("font-weight:bold;")
+                        val size = (styles.sizes.getOrNull(xf.fontId) ?: 11f) * zoom
+                        st.append("font-size:").append(String.format(Locale.US, "%.1f", size)).append("pt;")
                         styles.fills.getOrNull(xf.fillId)?.let { st.append("background:#").append(it).append(';') }
                         styles.borders.getOrNull(xf.borderId)?.let { b ->
                             if (b[0]) st.append("border-left:1px solid #000;")
@@ -1055,161 +751,9 @@ object FileImportAndScanSimUtils {
             sb.append("</tr>")
         }
         sb.append("</table>")
-        return HtmlDoc(wrapHtml(sb.toString(), XLSX_CSS), landscape, Margins(margin, margin, margin, margin))
-    }
-
-    // =====================================================================
-    // HTML -> 离屏 WebView -> A4 分页高清 Bitmap
-    // =====================================================================
-
-    @Volatile
-    private var slowDrawEnabled = false
-
-    private const val METRICS_JS = """
-        (function(){
-          var de=document.documentElement,b=document.body;
-          var h=Math.max(de.scrollHeight,b.scrollHeight,b.offsetHeight);
-          var br=[];document.querySelectorAll('.pb').forEach(function(e){br.push(e.getBoundingClientRect().top+window.scrollY);});
-          var cs=[];document.querySelectorAll('p,tr,h1,h2,h3,h4,h5,h6,img,li').forEach(function(e){cs.push(e.getBoundingClientRect().bottom+window.scrollY);});
-          return JSON.stringify({h:h,b:br,c:cs});
-        })()
-    """
-
-    private class Metrics(val height: Float, val breaks: List<Float>, val cuts: List<Float>)
-
-    private fun parseMetrics(raw: String?): Metrics {
-        return try {
-            val str = JSONTokener(raw ?: "null").nextValue() as? String ?: return Metrics(0f, emptyList(), emptyList())
-            val o = JSONObject(str)
-            val b = o.optJSONArray("b")
-            val c = o.optJSONArray("c")
-            Metrics(
-                o.optDouble("h", 0.0).toFloat(),
-                (0 until (b?.length() ?: 0)).map { b!!.getDouble(it).toFloat() },
-                (0 until (c?.length() ?: 0)).map { c!!.getDouble(it).toFloat() },
-            )
-        } catch (e: Exception) {
-            Metrics(0f, emptyList(), emptyList())
-        }
-    }
-
-    /** 计算分页切片（CSS px）：强制分页符优先，其次在段落 / 表格行边界处断开，避免切断文字 */
-    private fun computeSlices(total: Float, pageH: Float, breaks: List<Float>, cuts: List<Float>): List<Pair<Float, Float>> {
-        val res = ArrayList<Pair<Float, Float>>()
-        val forced = breaks.filter { it > 1f && it < total - 1f }.sorted()
-        val cutList = cuts.sorted()
-        var y = 0f
-        while (y < total - 1f && res.size < MAX_HTML_PAGES) {
-            var end = y + pageH
-            val nextBreak = forced.firstOrNull { it > y + 1f }
-            if (nextBreak != null && nextBreak <= end) {
-                end = nextBreak
-            } else if (end < total) {
-                val cand = cutList.lastOrNull { it <= end && it >= y + pageH * 0.5f }
-                if (cand != null) end = cand
-            } else {
-                end = total
-            }
-            if (end <= y + 1f) end = min(total, y + pageH)
-            res += y to end
-            y = end
-        }
-        return res
-    }
-
-    @SuppressLint("SetJavaScriptEnabled")
-    suspend fun renderHtmlToPages(context: Context, doc: HtmlDoc, baseDir: File, onPage: suspend (Bitmap) -> Unit): Int {
-        val landscape = doc.landscape
-        val pageCssW = if (landscape) 1123f else 794f
-        val pageCssH = if (landscape) 794f else 1123f
-        val m = doc.margins
-        val contentCssW = pageCssW - m.left - m.right
-        val contentCssH = pageCssH - m.top - m.bottom
-        val pagePxW = if (landscape) PAGE_PX_LONG else PAGE_PX_SHORT
-        val pagePxH = if (landscape) PAGE_PX_SHORT else PAGE_PX_LONG
-        val s = pagePxW / pageCssW
-        val density = context.resources.displayMetrics.density
-        val viewW = max(100, (contentCssW * density).roundToInt())
-        val initH = max(100, (contentCssH * density).roundToInt())
-
-        val web = withContext(Dispatchers.Main) {
-            if (!slowDrawEnabled) {
-                try { WebView.enableSlowWholeDocumentDraw() } catch (_: Throwable) {}
-                slowDrawEnabled = true
-            }
-            WebView(context.applicationContext).apply {
-                setBackgroundColor(Color.WHITE)
-                isVerticalScrollBarEnabled = false
-                isHorizontalScrollBarEnabled = false
-                settings.javaScriptEnabled = true
-                settings.allowFileAccess = true
-                settings.blockNetworkLoads = true
-                settings.textZoom = 100
-                settings.useWideViewPort = false
-                settings.loadWithOverviewMode = false
-                measure(
-                    View.MeasureSpec.makeMeasureSpec(viewW, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(initH, View.MeasureSpec.EXACTLY)
-                )
-                layout(0, 0, viewW, initH)
-            }
-        }
-        try {
-            withTimeout(30_000) {
-                withContext(Dispatchers.Main) {
-                    suspendCancellableCoroutine<Unit> { cont ->
-                        val done = AtomicBoolean(false)
-                        web.webViewClient = object : WebViewClient() {
-                            override fun onPageFinished(view: WebView?, url: String?) {
-                                if (done.compareAndSet(false, true) && cont.isActive) cont.resume(Unit)
-                            }
-                        }
-                        web.loadDataWithBaseURL("file://${baseDir.absolutePath}/", doc.html, "text/html", "UTF-8", null)
-                    }
-                }
-            }
-            delay(400)
-            val raw = withContext(Dispatchers.Main) {
-                suspendCancellableCoroutine<String?> { cont ->
-                    web.evaluateJavascript(METRICS_JS.trimIndent()) { r -> if (cont.isActive) cont.resume(r) }
-                }
-            }
-            val metrics = parseMetrics(raw)
-            val totalCss = max(1f, metrics.height)
-            val viewH = max(initH, (totalCss * density).roundToInt() + 2)
-            withContext(Dispatchers.Main) {
-                web.measure(
-                    View.MeasureSpec.makeMeasureSpec(viewW, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(viewH, View.MeasureSpec.EXACTLY)
-                )
-                web.layout(0, 0, viewW, viewH)
-            }
-            delay(400)
-            val slices = computeSlices(totalCss, contentCssH, metrics.breaks, metrics.cuts)
-            var count = 0
-            for ((y0, y1) in slices) {
-                val bmp = Bitmap.createBitmap(pagePxW, pagePxH, Bitmap.Config.ARGB_8888)
-                withContext(Dispatchers.Main) {
-                    val c = Canvas(bmp)
-                    c.drawColor(Color.WHITE)
-                    c.save()
-                    c.translate(m.left * s, m.top * s)
-                    c.clipRect(0f, 0f, contentCssW * s, (y1 - y0) * s)
-                    val k = s / density
-                    c.scale(k, k)
-                    c.translate(0f, -y0 * density)
-                    web.draw(c)
-                    c.restore()
-                }
-                onPage(bmp)
-                count++
-            }
-            return count
-        } finally {
-            withContext(Dispatchers.Main) {
-                web.stopLoading()
-                web.destroy()
-            }
-        }
+        return PageHtml(
+            sb.toString(), XLSX_CSS, if (landscape) 1123f else 794f, if (landscape) 794f else 1123f,
+            PageHtml.Margins(margin, margin, margin, margin),
+        )
     }
 }

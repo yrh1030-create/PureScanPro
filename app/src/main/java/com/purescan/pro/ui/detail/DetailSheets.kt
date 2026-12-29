@@ -33,7 +33,7 @@ fun LookMenu(now: FilterType?, scanSim: Boolean, onPick: (FilterType) -> Unit, o
         FilterType.RED_STAMP to Icons.Default.AutoAwesome, FilterType.BW to Icons.Default.FilterBAndW,
         FilterType.ENHANCE to Icons.Default.Palette, FilterType.GRAY to Icons.Default.Tonality, FilterType.ORIGINAL to Icons.Default.Image,
     ).forEach { (f, icon) -> MenuRow(icon, f.label, f.desc, checked = f == now) { onPick(f) } }
-    MenuRow(Icons.Default.Print, "像扫描仪扫的", "加一点纸纹和微微的歪斜，再点一次取消", checked = scanSim, onClick = onScanSim)
+    MenuRow(Icons.Default.Print, "像扫描仪扫的", "墨迹深浅更自然，纸还是干净的白色，再点一次取消", checked = scanSim, onClick = onScanSim)
 }
 
 /** 转成别的格式 */

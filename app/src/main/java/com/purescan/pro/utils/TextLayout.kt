@@ -274,8 +274,21 @@ internal object TextLayout {
         }
         val u0 = bound(rows.map { u(it.x0, it.y0) to it.len }, true)
         val u1 = bound(rows.map { u(it.x1, it.y1) to it.len }, false)
-        val v0 = bound(rows.map { v(it.cx, it.cy) - it.h / 2 to it.len }, true)
-        val v1 = bound(rows.map { v(it.cx, it.cy) + it.h / 2 to it.len }, false)
+        // 最后一行常常很短，只占全文一点点：和正文挨着、又在版心里的就是正文，不能当杂物丢掉，
+        // 否则它的下划线会被当成纸边，整行被裁没
+        val tall = rows.map { it.h }.sorted()[rows.size / 2]
+        fun more(at: Float, down: Boolean): Float {
+            var e = at
+            val sign = if (down) 1f else -1f
+            val own = rows.filter { u(it.x0, it.y0) > u0 - tall * 2 && u(it.x1, it.y1) < u1 + tall * 2 && it.h in tall * 0.5f..tall * 2f }
+            for (r in own.sortedBy { sign * v(it.cx, it.cy) }) {
+                val far = v(r.cx, r.cy) + sign * r.h / 2
+                if (sign * (far - e) > 0 && sign * (v(r.cx, r.cy) - e) < tall * 3.5f) e = far
+            }
+            return e
+        }
+        val v0 = more(bound(rows.map { v(it.cx, it.cy) - it.h / 2 to it.len }, true), false)
+        val v1 = more(bound(rows.map { v(it.cx, it.cy) + it.h / 2 to it.len }, false), true)
         if (u1 - u0 < 20 || v1 - v0 < 20) return null
 
         /** 从文字边界向外（side: 0 上 1 右 2 下 3 左）一格一格挪，找第一条贯通的明暗分界 */
